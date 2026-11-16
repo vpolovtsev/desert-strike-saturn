@@ -1,24 +1,25 @@
 # Desert Strike Saturn
 
-A single-player Sega Saturn auto-battler. Reinforce three desert lanes between waves. Vehicles advance and fight automatically. A vehicle that reaches the opposite end deals damage to the enemy HQ. Both headquarters start with 12 health.
+A single-player Sega Saturn auto-battler on one wide isometric desert battlefield. Build a persistent formation on the teal side. Each wave, vehicles turn toward the nearest enemy, close the distance across the field and fire when in range. Survivors advance on the opposing headquarters. Both headquarters start with 12 health.
 
 ## Play on Windows
 
-Run `play.cmd` in this folder to build and launch in Mednafen. To build only, run `build.cmd`. The disc image is `build/game.cue` with its companion `game.iso`. Keep both files together.
+Run `play.cmd` in this folder to build and launch in Mednafen. To build only, run `build.cmd`. Keep the generated `build/game.cue` and `build/game.iso` together.
 
-The scripts expect this repository under `Homebrew/Projects`, the SH-COFF compiler and SGL libraries under `Homebrew/Compiler`, and the configured emulator at `Homebrew/Emulators/mednafen/mednafen.exe`. The SGL work-area layout comes from the adjacent Blank SGL sample. The shared compiler, boot binary, firmware and emulator are external to the repository.
+The scripts expect this repository under `Homebrew/Projects`, the SH-COFF compiler and SGL libraries under `Homebrew/Compiler`, and the configured emulator at `Homebrew/Emulators/mednafen/mednafen.exe`. The SGL work-area layout comes from the adjacent Blank SGL sample.
 
-## Saturn controller
+## Formation controls
 
 | Control | Action |
 | --- | --- |
-| Up / Down | Select a lane (bright marker on the left) |
-| Left / Right | Switch between Scout and Heavy |
-| A | Buy a permanent slot in the selected lane |
-| Start | Deploy the wave, or restart after the match |
+| Left / Right | Move the cursor back toward your HQ or forward toward the enemy |
+| Up / Down | Move the cursor across the width of the field |
+| B | Switch between Scout (2 supply) and Heavy (4 supply) |
+| A | Buy a unit at the highlighted position |
+| Start | Deploy, or restart after the match |
 
-Scouts cost 2 supply and move quickly. Heavies cost 4, have thicker armor, and fire farther. Each lane holds four vehicles per side. Your roster returns at full strength each wave. You earn 4 supply after a wave and the opponent reinforces one lane. The teal vehicles are yours.
+The 4-by-5 deployment grid gives you 20 starting positions. An amber cursor marks an occupied position. Units return to their chosen spots at full strength each wave. Scouts close distance quickly. Heavies are slower, tougher and have longer range. Clearing a wave earns 4 supply and lets the opponent reinforce.
 
 ## Rendering
 
-The renderer builds four transparent RGB sprite slices for each chassis and faction at boot. VDP1 draws the treads, lower hull, upper hull and turret with a two-pixel vertical offset per layer. Each opposing vehicle mirrors the same slice geometry.
+The renderer projects the battlefield onto two diagonal screen axes. At boot it builds six transparent sprite slices for each chassis, faction and facing. VDP1 stacks the slices above a ground shadow and draws vehicles in depth order as they move and turn.
