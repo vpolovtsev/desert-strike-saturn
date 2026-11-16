@@ -1,182 +1,324 @@
-#include <sgl.h>
-#include "battle.h"
+#include "display.h"
+void musicInit(void), musicPlay(int), musicTick(void);
+char *saveMatch(void);
+int loadMatch(void);
 
-#define LAYERS 6
-#define TEX_BASE 0x60000
-#define TILE_BYTES (24*14*2)
-typedef char TexturesFit[(TEX_BASE+2*2*8*LAYERS*TILE_BYTES<=0x80000)?1:-1];
+enum Screen { TITLE, CHART, FIELD, COMMAND, WORKS, RESULT };
+static enum Screen screen;
+static int race, locale, choice, chartRow, column, row, kind, destination, shoulderFrames;
+static char *message = "";
+static unsigned frame;
+static int follow;
 
-static int column,row,kind;
-static char *message;
-
-static Point project(int u,int v,int height)
-{
-    Point p={160+u-LENGTH/2-v+WIDTH/2,108+(u+v-(LENGTH+WIDTH)/2)/2-height};
-    return p;
+static void change(enum Screen next) {
+    screen = next;
+    choice = 0;
+    message = "";
+    clearText();
 }
-
-static void quad(Point a,Point b,Point c,Point d,Uint16 color,int depth)
-{
-    SPRITE p={0};
-    p.CTRL=4; p.PMOD=0xc0; p.COLR=color;
-    p.XA=a.u-160; p.YA=a.v-112;
-    p.XB=b.u-160; p.YB=b.v-112;
-    p.XC=c.u-160; p.YC=c.v-112;
-    p.XD=d.u-160; p.YD=d.v-112;
-    slSetSprite(&p,depth*65536);
+static void enterField(void) {
+    race = game.race[0];
+    locale = game.race[1];
+    column = 1;
+    row = 2;
+    kind = 0;
+    camera = destination = game.fighting ? LENGTH / 2 : 85;
+    follow = game.fighting;
+    paintUnits();
+    art(1 + locale);
+    musicPlay(1 + race);
+    change(FIELD);
 }
-
-static void tile(int u,int v,int w,int d,int z,Uint16 color,int depth)
-{
-    quad(project(u,v,z),project(u+w,v,z),project(u+w,v+d,z),
-         project(u,v+d,z),color,depth);
+static void restore(void) {
+    if (loadMatch()) {
+        enterField();
+        message = "Checkpoint restored";
+    } else
+        message = "No readable checkpoint";
 }
-
-static void slab(int u,int v,int w,int d,int h,int z,
-                 Uint16 top,Uint16 left,Uint16 right,int depth)
-{
-    Point a=project(u+w,v,z+h), b=project(u+w,v+d,z+h), c=project(u,v+d,z+h);
-    quad(a,b,project(u+w,v+d,z),project(u+w,v,z),right,depth);
-    quad(b,c,project(u,v+d,z),project(u+w,v+d,z),left,depth);
-    tile(u,v,w,d,z+h,top,depth-1);
-}
-
-static int absolute(int n) { return n<0?-n:n; }
-
-/* Invert the isometric projection at each texel, then sample the
-   cross-section along the vehicle's forward and sideways axes. */
-static Uint16 slice(int side,int kindId,int angle,int layer,int x,int y)
-{
-    Point axis=heading[angle];
-    int u=x+2*y,v=2*y-x;
-    int along=(u*axis.u+v*axis.v)/16, across=(v*axis.u-u*axis.v)/16;
-    int a=absolute(along), b=absolute(across);
-    Uint16 dark=side?RGB(15,6,4):RGB(3,11,13);
-    Uint16 paint=side?RGB(25,11,5):RGB(5,20,20);
-    Uint16 light=side?RGB(31,19,8):RGB(15,28,24);
-    if(layer<=1 && a<=6+kindId && b>=3 && b<=4+kindId)
-        return layer && ((along+8)&2)?RGB(12,12,10):RGB(5,6,6);
-    if(layer==2 && a<=6+kindId && b<=4 && a+b<=9+kindId) return dark;
-    if(layer==3 && a<=5+kindId && b<=3 && a+b<=7+kindId)
-        return along< -2 && (along&1)?dark:paint;
-    if(layer>=4 && a<=2+kindId && b<=2 && a+b<=3+kindId)
-        return layer==4?dark:light;
-    if(layer==5 && along>0 && along<=7+kindId && across==0) return light;
-    return 0;
-}
-
-static void textures(void)
-{
-    volatile Uint16 *out=(volatile Uint16 *)(0x25c00000+TEX_BASE);
-    for(int s=0;s<2;s++) for(int k=0;k<2;k++) for(int a=0;a<8;a++)
-        for(int h=0;h<LAYERS;h++) for(int y=-7;y<7;y++) for(int x=-12;x<12;x++)
-            *out++=slice(s,k,a,h,x,y);
-}
-
-static void vehicle(int side,Vehicle *v)
-{
-    Point pos=v->position, p=project(pos.u,pos.v,0);
-    int depth=385-(pos.u+pos.v);
-    int index=((side*2+v->kind)*8+v->facing)*LAYERS;
-    SPRITE sprite={0};
-    if(v->hp<=0) return;
-    tile(pos.u-4,pos.v-3,12,8,0,RGB(10,8,6),413);
-    sprite.PMOD=0xa8; sprite.SIZE=(3<<8)|14;
-    sprite.XA=p.u-160-12;
-    for(int h=0;h<LAYERS;h++) {
-        sprite.SRCA=(TEX_BASE+(index+h)*TILE_BYTES)/8;
-        sprite.YA=p.v-112-7-h;
-        /* A fractional depth keeps the six slices grouped by ground position. */
-        slSetSprite(&sprite,depth*65536-h*8192);
+static void textRow(int x, int y, char *value, int width) {
+    char str[41];
+    int i = 0;
+    while (i < width && value[i]) {
+        str[i] = value[i];
+        i++;
     }
-    if(v->flash) {
-        Point d=heading[v->facing];
-        tile(pos.u+d.u-1,pos.v+d.v-1,3,3,5,RGB(31,28,13),depth-1);
-    }
+    while (i < width)
+        str[i++] = ' ';
+    str[i] = 0;
+    lineText(x, y, str);
 }
-
-static void terrain(void)
-{
-    slab(0,0,LENGTH,WIDTH,6,-6,RGB(20,15,9),RGB(12,8,5),RGB(15,10,6),495);
-    for(int i=0;i<46;i++) {
-        int u=4+(i*67)%194,v=4+(i*43)%70;
-        tile(u,v,2+i%5,1,0,RGB(17,12,7),480);
-    }
-    for(int s=0;s<2;s++) {
-        int u=s?LENGTH-4:0;
-        tile(u,0,4,WIDTH,0,s?RGB(24,12,7):RGB(8,18,15),468);
-        slab(u-2,WIDTH/2-6,8,12,6,0,RGB(23,21,15),RGB(11,10,9),RGB(15,13,11),
-             381-u-WIDTH/2);
-    }
-    if(fighting || base[0]<=0 || base[1]<=0) return;
-    for(int c=0;c<COLUMNS;c++) for(int r=0;r<ROWS;r++) {
-        Point p=cell(0,c,r);
-        tile(p.u-1,p.v-1,2,2,0,RGB(26,23,16),452);
-    }
-    Point p=cell(0,column,row);
-    Uint16 ink=occupied(0,column,row)?RGB(31,16,9):RGB(23,31,23);
-    tile(p.u-7,p.v-7,14,1,0,ink,428);
-    tile(p.u-7,p.v+6,14,1,0,ink,428);
-    tile(p.u-7,p.v-7,1,14,0,ink,428);
-    tile(p.u+6,p.v-7,1,14,0,ink,428);
-}
-
-static void number(int x,int y,int n)
-{
-    char text[4]="   ";
-    if(n<0)n=0;
-    if(n>999)n=999;
-    text[0]=n>=100?'0'+n/100:' ';
-    text[1]=n>=10?'0'+(n/10)%10:' ';
-    text[2]='0'+n%10;
-    slPrint(text,slLocate(x,y));
-}
-
-static void draw(void)
-{
-    slPrint("DESERT STRIKE",slLocate(1,1));
-    slPrint("HQ    WAVE    ENEMY",slLocate(16,1));
-    number(18,1,base[0]); number(26,1,wave); number(35,1,base[1]);
-    terrain();
-    for(int s=0;s<2;s++) for(int i=0;i<count[s];i++) vehicle(s,&field[s][i]);
-    slPrint("SUPPLY",slLocate(2,23)); number(8,23,credits);
-    slPrint(kind?"HEAVY  4 CR":"SCOUT  2 CR",slLocate(16,23));
-    slPrint("                                    ",slLocate(2,24));
-    if(base[0]<=0 || base[1]<=0)
-        slPrint(base[0]<=0?(base[1]<=0?"DRAW / START TO REPLAY":"DEFEAT / START TO REPLAY"):"VICTORY / START TO REPLAY",slLocate(2,24));
-    else slPrint(fighting?"Engaging enemy formation.":message,slLocate(2,24));
-    slPrint("D-pad MOVE  B TYPE  A BUY  START GO",slLocate(2,26));
-}
-
-static void restart(void)
-{
-    reset();
-    column=1; row=2; kind=0; message="Choose a deployment position.";
-}
-
-int main(void)
-{
-    Uint16 previous=0;
-    slInitSystem(TV_320x224,0,1);
-    slBack1ColSet((void *)0x25e7fffe,RGB(5,6,7));
-    textures(); restart();
-    for(;;) {
-        Uint16 down=~Smpc_Peripheral[0].data, press=down & ~previous;
-        previous=down;
-        if(base[0]<=0 || base[1]<=0) {
-            if(press & PER_DGT_ST) restart();
-        } else if(fighting) {
-            battle();
-            if(!fighting) message="Income +4. Update your formation.";
-        } else {
-            if((press&PER_DGT_KL) && column>0) column--;
-            if((press&PER_DGT_KR) && column<COLUMNS-1) column++;
-            if((press&PER_DGT_KU) && row>0) row--;
-            if((press&PER_DGT_KD) && row<ROWS-1) row++;
-            if(press&PER_DGT_TB) kind=1-kind;
-            if(press&PER_DGT_TA) message=buy(column,row,kind);
-            if(press&PER_DGT_ST) fighting=1;
+static void cameraInput(Uint16 down, Uint16 press) {
+    int left = down & PER_DGT_TL, right = down & PER_DGT_TR;
+    if (left || right)
+        follow = 0;
+    if (follow && game.fighting) {
+        int front[2] = {-1, LENGTH + 1};
+        for (int side = 0; side < 2; side++)
+            for (int i = 0; i < game.count[side]; i++) {
+                Vehicle *v = &game.field[side][i];
+                if (v->hp > 0 && (side ? v->position.u < front[side] : v->position.u > front[side]))
+                    front[side] = v->position.u;
+            }
+        if (front[0] >= 0 || front[1] <= LENGTH) {
+            destination = front[0] < 0        ? front[1]
+                          : front[1] > LENGTH ? front[0]
+                                              : (front[0] + front[1]) / 2;
+            if (destination < 85)
+                destination = 85;
+            if (destination > LENGTH - 85)
+                destination = LENGTH - 85;
         }
-        draw(); slSynch();
+    }
+    if (press & PER_DGT_TL)
+        destination = camera > 322 ? 300 : 85;
+    if (press & PER_DGT_TR)
+        destination = camera < 278 ? 300 : LENGTH - 85;
+    if (left || right) {
+        if (++shoulderFrames > 14)
+            destination = left ? 85 : LENGTH - 85;
+    } else
+        shoulderFrames = 0;
+    int d = destination - camera;
+    if (d > 8)
+        d = 8;
+    if (d < -8)
+        d = -8;
+    camera += d;
+}
+static void control(Uint16 down, Uint16 press) {
+    if (screen == TITLE) {
+        if (press & PER_DGT_ST) {
+            change(CHART);
+            art(1 + locale);
+        }
+    } else if (screen == CHART) {
+        if (press & (PER_DGT_KU | PER_DGT_KD))
+            chartRow = 1 - chartRow;
+        int delta = (press & PER_DGT_KR) ? 1 : (press & PER_DGT_KL) ? 2 : 0;
+        if (chartRow)
+            race = (race + delta) % 3;
+        else if (delta) {
+            locale = (locale + delta) % 3;
+            art(1 + locale);
+            clearText();
+        }
+        if (press & PER_DGT_TC)
+            restore();
+        else if (press & PER_DGT_ST) {
+            newMatch(race, locale);
+            enterField();
+        }
+    } else if (screen == FIELD) {
+        cameraInput(down, press);
+        if ((press & PER_DGT_TY) || (game.fighting && (press & PER_DGT_ST))) {
+            change(COMMAND);
+            return;
+        }
+        if (game.fighting) {
+            effectsBefore();
+            battle();
+            effectsAfter();
+            if (!game.fighting) {
+                if (game.base[0] <= 0 || game.base[1] <= 0) {
+                    change(RESULT);
+                    musicPlay(game.base[0] > 0 ? 4 : 5);
+                } else {
+                    clearText();
+                    destination = 85;
+                    message = "Wave complete / income received";
+                }
+            }
+        } else {
+            if (press & PER_DGT_TX) {
+                change(WORKS);
+                return;
+            }
+            if (press & PER_DGT_KL && column > 0)
+                column--;
+            if (press & PER_DGT_KR && column < COLUMNS - 1)
+                column++;
+            if (press & PER_DGT_KU && row > 0)
+                row--;
+            if (press & PER_DGT_KD && row < ROWS - 1)
+                row++;
+            if (press & (PER_DGT_KL | PER_DGT_KR | PER_DGT_KU | PER_DGT_KD))
+                destination = 85;
+            if (press & PER_DGT_TB) {
+                kind = (kind + 1) % 3;
+                message = units[race][kind].ability;
+            }
+            if (press & PER_DGT_TA) {
+                destination = 85;
+                message = buy(0, column, row, kind);
+            }
+            if (press & PER_DGT_ST) {
+                clearText();
+                follow = 1;
+                game.fighting = 1;
+                destination = LENGTH / 2;
+                message = "";
+            }
+        }
+    } else if (screen == WORKS || screen == COMMAND) {
+        int n = screen == WORKS ? 3 : 4;
+        if (press & PER_DGT_KU)
+            choice = (choice + n - 1) % n;
+        if (press & PER_DGT_KD)
+            choice = (choice + 1) % n;
+        if (press & (PER_DGT_TB | PER_DGT_TY)) {
+            change(FIELD);
+            return;
+        }
+        if (press & PER_DGT_TA) {
+            if (screen == WORKS)
+                message = improve(0, choice);
+            else if (choice == 0)
+                change(FIELD);
+            else if (choice == 1)
+                message = saveMatch();
+            else if (choice == 2)
+                restore();
+            else {
+                change(CHART);
+                art(1 + locale);
+                musicPlay(0);
+            }
+        }
+    } else if (screen == RESULT && (press & PER_DGT_ST)) {
+        change(CHART);
+        art(1 + locale);
+        musicPlay(0);
+    }
+}
+static void hud(void) {
+    int col = accent[race];
+    panel(0, 0, 320, 28, col);
+    lineText(1, 1, "HQ");
+    number(3, 1, game.base[0]);
+    lineText(8, 1, "WAVE");
+    number(12, 1, game.wave);
+    lineText(17, 1, "REQ");
+    number(20, 1, game.credits[0]);
+    lineText(27, 1, "ENEMY HQ");
+    number(35, 1, game.base[1]);
+    meter(8, 20, 42, game.base[0], 24, RGB(7, 28, 23));
+    meter(231, 20, 72, game.base[1], 24, RGB(31, 9, 8));
+    panel(0, 164, 320, 60, col);
+    portrait(race, kind);
+    radar();
+    textRow(6, 21, game.fighting ? "FIELD TELEMETRY" : units[race][kind].name, 24);
+    if (game.fighting) {
+        textRow(6, 23, locales[locale], 24);
+    } else {
+        lineText(6, 23, "COST");
+        number(10, 23, units[race][kind].cost);
+        lineText(15, 23, "INCOME");
+        number(21, 23, 6 + 2 * game.income[0]);
+    }
+    if (game.noticeTime && game.fighting) {
+        textRow(1, 25,
+                game.noticeWinner
+                    ? (game.noticeTier ? "BATTERY LOST / FOE BOUNTY" : "SENTRY LOST / FOE BOUNTY")
+                    : (game.noticeTier ? "BATTERY DOWN / BOUNTY" : "SENTRY DOWN / BOUNTY"),
+                30);
+        number(32, 25, game.noticeValue);
+    } else
+        textRow(1, 25,
+                game.fighting ? "L/R SCAN    START/Y PAUSE"
+                : *message    ? message
+                              : "D-PAD PLACE   B TYPE   A RECRUIT",
+                38);
+    commandKeys(game.fighting);
+}
+static void draw(void) {
+    if (screen == TITLE) {
+        panel(100, 191, 120, 18, accent[0]);
+        lineText(14, 25, (frame / 45) % 2 ? "           " : "PRESS START");
+    } else if (screen == CHART) {
+        panel(9, 8, 220, 23, accent[locale]);
+        lineText(2, 2, "FRONTIER / OPERATION CHART");
+        panel(8, 103, 304, 113, accent[locale]);
+        textRow(2, 14, chartRow ? "  THEATER" : "> THEATER", 12);
+        textRow(16, 14, locales[locale], 20);
+        lineText(4, 16, "Defender");
+        textRow(16, 16, factions[locale], 19);
+        textRow(2, 18, chartRow ? "> COMMAND" : "  COMMAND", 12);
+        textRow(16, 18, factions[race], 19);
+        textRow(2, 20,
+                race == 0   ? "Riders, haulers and rail rifles"
+                : race == 1 ? "Shielded elites and arc weapons"
+                            : "Cheap broods and corrosive swarms",
+                35);
+        textRow(2, 23, *message ? message : "D-pad select    C load checkpoint", 35);
+        lineText(2, 25, "START  /  ENTER THEATER");
+    } else if (screen == FIELD) {
+        arena(column, row, !game.fighting);
+        effectsDraw();
+        hud();
+    } else if (screen == RESULT) {
+        arena(column, row, 0);
+        effectsDraw();
+        panel(24, 67, 272, 85, accent[race]);
+        lineText(5, 10,
+                 game.base[0] <= 0
+                     ? (game.base[1] <= 0 ? "MUTUAL DESTRUCTION" : "COMMAND CORE LOST")
+                     : "ENEMY CORE DESTROYED");
+        lineText(5, 13, game.base[0] > 0 ? "VICTORY" : game.base[1] <= 0 ? "DRAW" : "DEFEAT");
+        lineText(5, 17, "START / OPERATION CHART");
+    } else {
+        panel(14, 24, 292, 172, accent[race]);
+        lineText(3, 4, screen == WORKS ? "BASE WORKS / PROCUREMENT" : "COMMAND / MATCH PAUSED");
+        static char *works[] = {"Outer sentry", "Inner battery", "Requisition relay"};
+        static char *commands[] = {"Resume operation", "Save checkpoint", "Load checkpoint",
+                                   "Operation chart"};
+        for (int i = 0; i < (screen == WORKS ? 3 : 4); i++) {
+            int y = 8 + 2 * i;
+            lineText(3, y, choice == i ? ">" : " ");
+            lineText(5, y, screen == WORKS ? works[i] : commands[i]);
+            if (screen == WORKS) {
+                int level = i == 2 ? game.income[0] : game.fort[0][i].level;
+                lineText(23, y, "L");
+                number(24, y, level);
+                if (level < 3)
+                    number(31, y, price(0, i));
+                else
+                    lineText(31, y, "MAX");
+            }
+        }
+        if (screen == WORKS) {
+            textRow(3, 15, "", 33);
+            lineText(3, 15, "REQ");
+            number(7, 15, game.credits[0]);
+            if (choice < 2) {
+                lineText(13, 15, "HP");
+                number(15, 15, game.fort[0][choice].hp);
+                lineText(21, 15, "BOUNTY");
+                number(28, 15, 2 * (choice + 1) + 2 * game.fort[0][choice].level);
+            } else {
+                textRow(13, 15, "PER WAVE", 12);
+                number(28, 15, 6 + 2 * game.income[0]);
+            }
+        }
+        textRow(3, 19, message, 34);
+        lineText(3, 22, screen == WORKS ? "A UPGRADE       B RETURN" : "A SELECT        B RETURN");
+    }
+}
+int main(void) {
+    Uint16 previous = 0;
+    slInitSystem(TV_320x224, 0, 1);
+    slBack1ColSet((void *)0x25e7fffe, RGB(2, 3, 5));
+    musicInit();
+    musicPlay(0);
+    art(0);
+    change(TITLE);
+    for (;;) {
+        Uint16 down = ~Smpc_Peripheral[0].data, press = down & ~previous;
+        previous = down;
+        control(down, press);
+        draw();
+        musicTick();
+        frame++;
+        slSynch();
     }
 }
