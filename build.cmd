@@ -10,7 +10,8 @@ for %%F in (workarea main) do (
 )
 sh-coff-gcc -m2 -nostartfiles -Wl,--format=coff-sh,-T,../../Compiler/COMMON/nosgl.linker,-e,___Start build/workarea.o build/main.o %LIB%\SEGA_SYS.A %LIB%\LIBCD.A %LIB%\LIBSGL.A %LIB%\LIBSND.A %LIB%\LIBMEM.A -o build/game.coff || goto failed
 sh-coff-objcopy -O binary build/game.coff build/disc/0.bin || goto failed
-%KIT%\TOOLS\mkisofs -quiet -sysid "SEGA SATURN" -volid DESERT_STRIKE -generic-boot %KIT%\COMMON\IP.BIN -o build/game.iso build/disc || goto failed
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0disc-header.ps1" || goto failed
+%KIT%\TOOLS\mkisofs -quiet -sysid "SEGA SATURN" -volid DESERT_STRIKE -generic-boot build\boot.bin -o build/game.iso build/disc || goto failed
 (
 echo FILE "game.iso" BINARY
 echo   TRACK 01 MODE1/2048
@@ -21,3 +22,4 @@ exit /b 0
 :failed
 popd
 exit /b 1
+
