@@ -4,11 +4,11 @@
 
 /*
  * Original synthesized 16-bit mono one-shots, 11025 Hz. The 68k's idle
- * vector/loop occupies SoundRAM+0..9; samples occupy +0x10000..+0x17fff,
+ * vector/loop occupies SoundRAM+0..9; samples occupy +0x10000..+0x1dfff,
  * away from both that placeholder and the +0x78000 PCM streaming area.
  * Slots 0..3 are reserved for effects; 16/17 remain the CDDA inputs.
  */
-enum { FX_COUNT = 8, FX_SAMPLES = 2048, FX_VOICES = 4,
+enum { FX_COUNT = SFX_EXHALE+1, FX_SAMPLES = 2048, FX_VOICES = 4,
        FX_BASE = 0x10000, FX_STRIDE = 0x1000, FX_BUSY_FRAMES = 16 };
 static unsigned char fxBusy[FX_VOICES];
 static int fxReady;
@@ -16,15 +16,18 @@ static int fxReady;
 static void makeFx(void) {
     volatile Sint16 *ram = (volatile Sint16 *)(SoundRAM + FX_BASE);
     static const unsigned short step[FX_COUNT] =
-        { 4200, 3000, 1500, 2400, 1200, 2200, 2800, 800 };
+        { 4200,3000,1500,2400,1200,2200,2800,800,5100,1300,4080,3280,760,1160 };
     unsigned int noise = 0x7654321u;
     for (int cue = 0; cue < FX_COUNT; cue++) {
         unsigned int phase = 0;
+        int filtered=0;
         for (int i = 0; i < FX_SAMPLES; i++) {
             unsigned int p;
             int tone, sample, gain;
             phase = (phase + step[cue] +
-                     (cue == SFX_JUMP ? (unsigned int)(i >> 1) : 0)) & 65535u;
+                     (cue == SFX_JUMP ? (unsigned int)(i >> 1) :
+                      cue == SFX_IGNITION ? (unsigned int)(i >> 2) :
+                      cue == SFX_ASCENT ? (unsigned int)(i*2) : 0)) & 65535u;
             p = phase >> 8;
             tone = p < 128 ? (int)p * 2 - 128 : 383 - (int)p * 2;
             noise ^= noise << 13;
@@ -38,10 +41,31 @@ static void makeFx(void) {
             case SFX_UNION:   sample = (tone + ((int)(noise >> 24) - 128)) / 2; break;
             case SFX_COURT:   sample = (p < 128 ? 100 : -100); break;
             case SFX_CHOIR:   sample = (tone + ((int)((phase * 3u & 65535u) >> 8) - 128)) / 2; break;
+            case SFX_LATCH:
+                sample=(tone+((int)(noise>>24)-128))/2;
+                sample=sample*(i<190?190-i:i>=530 && i<660?660-i:0)/190;
+                break;
+            case SFX_IGNITION:
+                filtered+=(((int)(noise>>24)-128)-filtered)/5;
+                sample=filtered+(tone*3/8);break;
+            case SFX_VOTIVE: case SFX_ASCENT: {
+                /* Glass bell: fifth plus a softly beating upper partial. */
+                int h=(i*(cue==SFX_VOTIVE?6123:4909)>>8)&255;
+                int chime=h<128?h*2-128:383-h*2;
+                sample=(tone*2+chime)/3;
+                if (cue==SFX_VOTIVE) sample=sample*(2048-i)>>11;
+                break;
+            }
+            case SFX_INHALE: case SFX_EXHALE:
+                filtered+=(((int)(noise>>24)-128)-filtered)/(cue==SFX_INHALE?9:4);
+                sample=filtered+(tone*(int)((phase>>11)&15)>>4);
+                if (cue==SFX_EXHALE) sample+=tone/3;
+                break;
             default:          sample = ((int)(noise >> 24) - 128 + tone / 2) * 2 / 3; break;
             }
             /* Eight-sample attack and a 512-sample fade to exact zero. */
             gain = i < 8 ? i * 8 : 64;
+            if ((cue==SFX_IGNITION || cue==SFX_INHALE) && i<512) gain=i>>3;
             if ((FX_SAMPLES - 1 - i) / 8 < gain)
                 gain = (FX_SAMPLES - 1 - i) / 8;
             ram[cue * FX_SAMPLES + i] = (Sint16)(sample * gain);
@@ -61,7 +85,8 @@ void playFx(int cue) {
             break;
     if (voice == FX_VOICES)
         return;
-    fxBusy[voice] = FX_BUSY_FRAMES;
+    int low=cue==SFX_IGNITION || cue==SFX_INHALE || cue==SFX_EXHALE;
+    fxBusy[voice] = low ? 24 : FX_BUSY_FRAMES;
     slot = scsp + voice * 16;
     address = FX_BASE + (unsigned int)cue * FX_STRIDE;
     slot[0] = (Uint16)(address >> 16);
@@ -72,7 +97,7 @@ void playFx(int cue) {
     slot[5] = 0x3c1f; /* no key scaling, fast release */
     slot[6] = 0x0010; /* -6 dB total level */
     slot[7] = 0;
-    slot[8] = 0x7000; /* octave -2: 11025 Hz */
+    slot[8] = low ? 0x6800 : 0x7000;
     slot[9] = 0;
     slot[10] = 0;
     slot[11] = 6 << 13; /* centered direct output, -6 dB */

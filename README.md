@@ -4,11 +4,11 @@
 
 ## Play
 
-Run `play.cmd` from the repository on Windows, or extract `build/Desert-Strike-Black-Iris-Flightdeck.zip` and open **`game.cue`** in a Saturn emulator. Keep the ISO and **seven** numbered WAVs alongside it. Opening the ISO alone omits the soundtrack.
+Run `play.cmd` from the repository on Windows, or extract `build/Desert-Strike-Black-Iris-Sortie.zip` and open **`game.cue`** in a Saturn emulator. Keep the ISO and **seven** numbered WAVs alongside it. Opening the ISO alone omits the soundtrack.
 
 Press **Start** at the title. **Left/Right** selects a fleet, **Up/Down** switches Campaign / Free Skirmish, **X** toggles that faction's guidance, and **C** restores the last battle checkpoint. In skirmish, shoulders choose the theater; every chassis and kit is available. In campaign, **Start** opens the navigation chart.
 
-**Z** in the fleet registry opens Flight Theatre. Every fleet can replay its carrier launch; completing its campaign adds the Black Iris escape. **Start** skips each shot independently.
+**Z** in the fleet registry replays the selected fleet's own carrier departure. A completed campaign adds the Black Iris escape. **Start** skips each sequence independently.
 
 | Fleet and campaign | Chassis and counters |
 | --- | --- |
@@ -37,7 +37,7 @@ The amber transponder in each zone is neutral at the start of every wave. Hold i
 | D-pad | Choose a deployment cell |
 | B | Cycle licensed chassis and show their ability |
 | A | Recruit at the selected cell |
-| C | Open the armory. Left/Right browses chassis; Up/Down switches standard/specialist. A equips for the next purchase; B leaves that selection unchanged. X immediately refits the occupied cursor cell for 2 labor plus any increase in chassis cost. |
+| C | Open the armory. Left/Right browses chassis; Up/Down switches standard/specialist. **Z** cycles Hero, Flank, Rear, Action and live field animation. A equips for the next purchase; B leaves that selection unchanged. X refits the occupied cursor cell for 2 labor plus any increase in chassis cost. |
 | Z | Pick up an occupied cell; move the cursor and press Z again to drop or swap. Moving is free. |
 | X | Open Base Works during deployment |
 | L / R | Tap through home, midfield and enemy views, or hold to sweep to the far end |
@@ -58,13 +58,13 @@ Use **Y → Save checkpoint** during deployment or battle. **Load checkpoint** r
 
 ## Graphics and audio
 
-VDP1 draws the perspective carrier fly-through, breaking Iris rings and three faction hulls as real-time textured polygons. VDP2 supplies original orbital plates. On the ground all 15 chassis have **eight primary poses** packed to four bits per pixel; the first three Meridian machines also retain four-pose directional banks. The three shore installations are a wind survey station, an orrery and a spore nursery. The radar updates changed pixels rather than repainting the full display. The armory uses the actual combat palette and poses, not separate illustrations.
+VDP1 draws the flight deck, carrier exterior, escort and breaking Iris rings as real-time polygons. VDP2 supplies orbital plates. All fifteen chassis have eight individually posed 4bpp combat frames and a specialist livery; the first three Meridian machines also have three extra bearings. The armory shows four native 96×80 studies of each sculpt and can switch to the actual field animation. Its views share the battle palettes, so kit markings agree across the armory, portrait and battlefield.
 
-The registry shows each flagship turning in its home berth: the Union's industrial drydock, the Court's stained-glass observatory and the Choir's luminous seed vault. Hulls use native VDP1 Gouraud lighting and textured bevels. The launch camera banks past inspection galleries and lit deck rails; the Iris breaks into engraved, independently turning segments. Atmospheric sprites drift at different speeds behind the battlefield even when the camera is stationary.
+Each carrier has its own interior, exterior, orbital sky and launch sounds. **Wayline Seven** is a Meridian survey carrier: retracting deck jaws, a numbered catapult and a bridge island above twin booms. The Court's **Corona of Hours** suspends its courier inside the Votive Gate; enamel shutters part, and the ship rises through the hollow of a crowned annulus. The Choir's **Mother-of-Echoes** opens a living brood throat. Its shell carries breathing sacs, pale ribs and three trailing fronds. The three departures use native VDP1 geometry rather than film clips.
 
 The interface follows the commanded fleet, not the theater. Survey brass, Court gilt and Choir shellwork frame the same controls. Original proportional mixed-case text, separate display capitals and right-aligned tabular figures replace the fixed character grid.
 
-Art recipes live under `tools/`: `portrait_ports.py`, `sky_objects.py`, `shipyard_materials.py`, `wing_art.py`, `second_signal_models.py`, `meridian_art.py`, `landmarks.py`, `orbital_art.py`, `sector_art.py`, `field_ground.py` and `biome_props.py`. `plate_codec.py` and `installation_spans.py` pack the native images losslessly. The cover illustration and `tools/signal_title.py` typography recipe are retained; the illustration uses locally run [Z-Image-Turbo](https://huggingface.co/Tongyi-MAI/Z-Image-Turbo) (Apache-2.0 model). Normal builds use checked-in media and require no models or network.
+Art recipes live under `tools/`. `meridian_fleet.py`, `court_fleet.py` and `choir_fleet.py` pose the chassis; run `wing_art.py` then `model_studio.py` to regenerate the packed field and inspection art. `fleet_orbits.py`, `orbital_art.py` and `shipyard_materials.py` bake the carrier skies and surface materials. `portrait_ports.py`, `sky_objects.py`, `landmarks.py`, `sector_art.py`, `field_ground.py` and `biome_props.py` cover the other environments. The cover illustration uses locally run [Z-Image-Turbo](https://huggingface.co/Tongyi-MAI/Z-Image-Turbo) (Apache-2.0 model). Normal builds use checked-in media and require no models or network.
 
 Original interface and weapon sounds play on SCSP voices beneath seven stereo 44.1 kHz CD tracks.
 

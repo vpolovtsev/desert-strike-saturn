@@ -49,13 +49,13 @@ static void stroke(int x,int y,int u,int v,int col,int depth) {
     slSetSprite(&q,depth*65536);
 }
 
-typedef struct { int x,y,cs,sn,scale,bank; } View;
+typedef struct { int x,y,cs,sn,scale,bank,depthBias; } View;
 static Vertex projectShip(const View *v,int x,int y,int z) {
     /* Preserve fractional depth through projection, instead of rounding to
        model units and skipping native pixels during a slow turn. */
     int cross=x*v->sn+y*v->cs, up=z*256+y*v->bank;
     Vertex p={v->x+(((x*v->cs-y*v->sn)*v->scale+32768)>>16),
-              v->y+(((cross-2*up)*v->scale+65536)>>17),(cross+up+128)>>8};
+              v->y+(((cross-2*up)*v->scale+65536)>>17),((cross+up+128)>>8)+v->depthBias};
     return p;
 }
 /* The hulls are lofted along X.  Their end caps matter when the ship turns
@@ -74,8 +74,12 @@ typedef char HullVramBounds[(HULL_VRAM%8 == 0 && HULL_CLUT%8 == 0 &&
                              HULL_END <= HULL_GOURAUD &&
                              HULL_GOURAUD_END <= 0x68000) ? 1 : -1];
 enum { SKIN0, SKIN1, SKIN2, GLASS0, GLASS1, GLASS2, GOLD, ENGINE };
-enum { GALLERY, DECK, GIRDER, PETAL, YARD_BASE=0x61000, YARD_BYTES=2816 };
-typedef char YardSlot[(YARD_BASE+YARD_BYTES<=0x61c00)?1:-1];
+enum { GALLERY, DECK, GIRDER, PETAL, BAY_MARK, CHAMPLEVE, NACRE,
+       YARD_BASE=0x61000, YARD_BYTES=3072, ALT_YARD=0x69c00, ENAMEL_BYTES=416 };
+typedef char YardSlot[(YARD_BASE+YARD_BYTES<=0x61c00 && ALT_YARD+2*ENAMEL_BYTES<=0x6a000)?1:-1];
+static const int yardAddr[]={YARD_BASE,YARD_BASE+800,YARD_BASE+1600,YARD_BASE+2400,
+                            YARD_BASE+2816,ALT_YARD,ALT_YARD+ENAMEL_BYTES};
+static const Uint16 yardSize[]={0x818,0x818,0x818,0x418,0x40e,0x418,0x418};
 extern const Uint16 yardMaterials[];
 static void textured(Vertex a,Vertex b,Vertex c,Vertex d,int tex,int clut,int size,int depth,int table) {
     if (depth<1) depth=1; else if (depth>510) depth=510;
@@ -131,10 +135,11 @@ static void cap(Vertex *r,int rear,int color,int material,int textured) {
 }
 static void hull(const View *v,const Rib *r,int count,int offset,Finish coat,int material) {
     Vertex ring[2][6];
+    int detailed=material>=0 && v->scale>180;
     for (int j=0;j<count;j++) {
         Vertex *next=ring[j&1];
         ringAt(v,&r[j],offset,next);
-        if (!j) { cap(next,1,coat.belly,material,v->scale>180); continue; }
+        if (!j) { cap(next,1,coat.belly,material,detailed); continue; }
         Vertex *prev=ring[(j-1)&1];
         for (int k=0;k<6;k++) {
             Vertex a=prev[k],b=next[k],c=next[(k+1)%6],d=prev[(k+1)%6];
@@ -147,7 +152,7 @@ static void hull(const View *v,const Rib *r,int count,int offset,Finish coat,int
             int shade=light>150?0:light>15?1:light>-120?2:3;
             int ink=shade==0?coat.top:shade==1?coat.side:shade==2?coat.trim:coat.belly;
             int depth=260-(a.z+b.z+c.z+d.z)/8;
-            if (v->scale>180) {
+            if (detailed) {
                 int level=(light+256)*15/512;
                 int gradient=k==0?0:k==3?3:(k<3?1:2);
                 if (level<0) level=0; else if (level>15) level=15;
@@ -156,7 +161,7 @@ static void hull(const View *v,const Rib *r,int count,int offset,Finish coat,int
             }
             else face(a,b,c,d,ink,depth);
         }
-        if (j==count-1) cap(next,0,coat.side,material,v->scale>180);
+        if (j==count-1) cap(next,0,coat.side,material,detailed);
     }
 }
 #define F(A,B,C,D) {A,B,C,D}
@@ -239,6 +244,8 @@ static void hullArtInit(void) {
     if (initialized) return;
     volatile Uint16 *wall=(volatile Uint16 *)(SpriteVRAM+YARD_BASE);
     for (int i=0;i<YARD_BYTES/2;i++) wall[i]=yardMaterials[i];
+    wall=(volatile Uint16 *)(SpriteVRAM+ALT_YARD);
+    for (int i=0;i<ENAMEL_BYTES;i++) wall[i]=yardMaterials[YARD_BYTES/2+i];
     volatile Uint16 *tex=(volatile Uint16 *)(SpriteVRAM+HULL_VRAM);
     for (int p=0;p<HULL_PATTERNS;p++)
         for (int y=0;y<16;y++)
@@ -275,7 +282,7 @@ static void surface(const View *v,int x1,int y1,int z1,int x2,int y2,int z2,
     panel3(projectShip(v,x1,y1,z1),projectShip(v,x2,y2,z2),
            projectShip(v,x3,y3,z3),projectShip(v,x4,y4,z4),color,1);
 }
-static void drawShip(int race,int x,int y,int scale,int yaw,int tilt,unsigned frame) {
+static void drawHull(int race,View v,unsigned frame) {
     static const Rib body[][7]={
         {{-30,0,0,5,4},{-25,0,0,9,6},{-13,0,0,11,7},{-3,0,0,11,7},
          {12,0,0,9,6},{25,0,0,5,3},{35,0,0,1,1}},
@@ -292,7 +299,7 @@ static void drawShip(int race,int x,int y,int scale,int yaw,int tilt,unsigned fr
     static const Rib prong[]={{-24,0,2,2,2},{-17,0,3,4,4},{-4,0,4,3,4},
                               {13,0,6,2,3},{30,0,9,1,1}};
     static const Rib gland[]={{-7,0,3,1,1},{-3,0,4,3,3},{3,0,4,3,3},{8,0,3,1,1}};
-    View v={x,y,shipSin(yaw+8*256),shipSin(yaw),scale,tilt};
+    int scale=v.scale;
     hull(&v,body[race],7,0,skin[race],SKIN0+race);
     hull(&v,bridge[race],5,0,glass[race],GLASS0+race);
     /* Dark transverse frames break the canopy into individual panes. */
@@ -376,6 +383,10 @@ static void drawShip(int race,int x,int y,int scale,int yaw,int tilt,unsigned fr
             hull(&v,gland,4,side*9,glass[2],GLASS2);
         }
     }
+}
+static void drawShip(int race,int x,int y,int scale,int yaw,int tilt,unsigned frame) {
+    View v={x,y,shipSin(yaw+2048),shipSin(yaw),scale,tilt,0};
+    drawHull(race,v,frame);
 }
 void fleetShip(int race,unsigned frame) {
     hullArtInit();
@@ -480,10 +491,10 @@ static void cineQuad(Vertex a,Vertex b,Vertex c,Vertex d,int color,int texture) 
     depth=cineClamp(160+depth/(count*2),1,510);
     if (count==3) p[3]=p[2];
     if (texture>=0) {
-        int clut=YARD_BASE+texture*800;
-        int light=texture==PETAL?8+(color&31)/5:8;
+        int clut=yardAddr[texture];
+        int light=texture>=PETAL?6+(color&31)/4:8;
         textured(p[0],p[1],p[2],p[3],clut+32,clut,
-                 texture==PETAL?0x418:0x818,depth,16+light);
+                 yardSize[texture],depth,16+light);
     } else face(p[0],p[1],p[2],p[3],color,depth);
     if (count==5) face(p[0],p[3],p[4],p[4],color,depth);
 }
@@ -560,25 +571,161 @@ static void irisRing(int z,int ring,unsigned tick) {
         }
     }
 }
+/* The flight deck is solid under the aircraft. The two catapult jaws part
+   before the camera accelerates; their light runs toward the bay opening. */
+static void launchDeck(int z,int section,unsigned tick) {
+    if (z+150<64) return;
+    slipSection(z,tick,section);
+    int far=z+150;
+    for (int s=-1;s<=1;s+=2) {
+        cineQuad(cinePoint(0,45,z),cinePoint(0,45,far),
+                 cinePoint(s*94,45,far),cinePoint(s*94,45,z),RGB(6,9,11),DECK);
+        int rail=s*24;
+        cineQuad(cinePoint(rail,44,z),cinePoint(rail,44,far),
+                 cinePoint(rail+s*3,44,far),cinePoint(rail+s*3,44,z),
+                 tick<22?RGB(21,12,4):RGB(8,21,22),-1);
+        int lamp=z+((tick*5+section*31)&63);
+        cineQuad(cinePoint(rail,43,lamp),cinePoint(rail,43,lamp+21),
+                 cinePoint(rail+s*3,43,lamp+21),cinePoint(rail+s*3,43,lamp),
+                 tick<22?RGB(31,20,5):RGB(22,31,30),-1);
+    }
+}
+static void bayDoors(unsigned tick) {
+    int gap=tick<8?0:cineClamp(((int)tick-8)*4,0,127);
+    if (gap>115) return;
+    for (int s=-1;s<=1;s+=2) {
+        int edge=s*gap,far=s*130,z=310;
+        cineQuad(cinePoint(edge,-65,z),cinePoint(far,-65,z),
+                 cinePoint(far,44,z),cinePoint(edge,44,z),RGB(5,8,12),GALLERY);
+        cineQuad(cinePoint(edge,-65,z-1),cinePoint(edge+s*4,-65,z-1),
+                 cinePoint(edge+s*4,44,z-1),cinePoint(edge,44,z-1),RGB(30,19,6),-1);
+    }
+}
+static void launchPlume(const View *v,int race,int length,unsigned tick) {
+    static const Uint16 shell[]={RGB(5,17,25),RGB(22,12,5),RGB(13,6,21)};
+    static const Uint16 glow[]={RGB(11,28,31),RGB(31,23,10),RGB(28,13,26)};
+    static const Uint16 hot[]={RGB(27,31,31),RGB(31,30,22),RGB(31,26,24)};
+    for (int s=-1;s<=1;s+=2) {
+        int x=race==0?-32:race==1?-25:-23;
+        int y=s*(race==0?18:race==1?21:8), z=race==1?2:0;
+        int tip=x-length-((tick+s+2)&3);
+        surface(v,x,y-3,z,x,y+3,z,tip+3,y+1,z,tip,y,z,shell[race]);
+        surface(v,x,y,z+3,x,y,z-3,tip,y,z,tip,y,z,glow[race]);
+        surface(v,x-1,y-2,z+1,x-1,y+2,z+1,x-length/2,y,z+1,x-length/2,y,z+1,hot[race]);
+    }
+}
+static void launchCraft(int race,int x,int y,int scale,int yaw,int tilt,int power,unsigned tick) {
+    View view={x,y,shipSin(yaw+2048),shipSin(yaw),scale,tilt,216};
+    if (power) launchPlume(&view,race,power,tick);
+    drawHull(race,view,tick);
+}
+/* One world-space installation, not an enlargement of a fleet ship. All
+   exterior surfaces sort in a band behind the departing courier. */
+static void clad(const View *v,int material,Vertex a,Vertex b,Vertex c,Vertex d) {
+    a=projectShip(v,a.x,a.y,a.z); b=projectShip(v,b.x,b.y,b.z);
+    c=projectShip(v,c.x,c.y,c.z); d=projectShip(v,d.x,d.y,d.z);
+    int addr=yardAddr[material];
+    textured(a,b,c,d,addr+32,addr,yardSize[material],
+             260-(a.z+b.z+c.z+d.z)/8,27);
+}
+#define P(x,y,z) (Vertex){x,y,z}
+static View component(const View *v,int x,int y,int z) {
+    Vertex p=projectShip(v,x,y,z);View q=*v;
+    q.x=p.x;q.y=p.y;q.depthBias=p.z;return q;
+}
+#include "court_yard.inc"
+#include "choir_yard.inc"
+static void unionCarrier(int t,unsigned tick) {
+    static const Rib keel[]={{-94,0,-2,13,6},{-81,0,-3,24,13},{-49,0,-3,28,15},
+        {8,0,-4,27,14},{62,0,-3,22,11},{88,0,-1,13,6},{94,0,-1,5,3}};
+    static const Rib boom[]={{-85,0,4,4,4},{-72,0,4,8,6},{-38,0,4,8,6},
+        {23,0,4,7,6},{75,0,5,5,4},{102,0,6,2,2}};
+    static const Rib tower[]={{-66,0,13,5,4},{-57,0,16,10,10},{-30,0,17,9,10},
+        {-17,0,15,7,5},{-11,0,13,4,2}};
+    static const Rib bridge[]={{-57,0,27,7,2},{-54,0,28,11,4},{-39,0,28,10,4},{-31,0,27,4,2}};
+    int yaw=29*256+t*6,scale=333-t*3/4;
+    View v={124-t/2,135-t/9,shipSin(yaw+2048),shipSin(yaw),scale,10,-280};
+    hull(&v,keel,7,0,engine,ENGINE);
+    hull(&v,tower,5,-14,engine,ENGINE); hull(&v,bridge,4,-14,glass[0],GLASS0);
+    for (int s=-1;s<=1;s+=2) {
+        hull(&v,boom,6,s*24,engine,ENGINE);
+        for (int j=0;j<3;j++) {
+            int a=-70+46*j,b=a+46;
+            clad(&v,DECK,P(a,2*s,11),P(b,2*s,11),P(b,20*s,11),P(a,20*s,11));
+            clad(&v,GALLERY,P(a,30*s,8),P(b,30*s,8),P(b,30*s,-2),P(a,30*s,-2));
+        }
+        /* Long raised optical lane and pairs of thermal radiators aft. */
+        surface(&v,-66,s*4,12,74,s*4,12,77,s*6,12,-66,s*6,12,accent[0]);
+        for (int j=0;j<3;j++) {
+            int bx=-72+j*12;
+            clad(&v,GIRDER,P(bx,s*25,4),P(bx+9,s*25,4),P(bx+6,s*38,0),P(bx-7,s*38,0));
+        }
+        surface(&v,-86,s*19,4,-87,s*29,4,-98,s*25,3,-100,s*24,3,RGB(9,20,26));
+    }
+    clad(&v,BAY_MARK,P(28,30,8),P(57,28,8),P(57,28,-3),P(28,30,-3));
+    clad(&v,GIRDER,P(-56,-3,25),P(-30,-3,25),P(-30,-3,21),P(-56,-3,21));
+    surface(&v,-70,-16,16,-65,-16,36,-64,-16,36,-65,-16,16,RGB(12,17,19));
+    surface(&v,-74,-16,31,-59,-16,31,-59,-16,32,-74,-16,32,RGB(19,23,21));
+    /* Island mast, lit sweep scanner and the small scale-giving bridge row. */
+    surface(&v,-53,-14,30,-51,-14,45,-49,-14,45,-49,-14,30,RGB(16,21,22));
+    int sweep=shipSin(t*110)/32;
+    surface(&v,-52-sweep,-17,40,-52+sweep,-10,40,-50+sweep,-10,43,-50-sweep,-17,43,RGB(24,19,12));
+    for (int j=0;j<4;j++) {
+        int a=-55+j*5;
+        surface(&v,a,-3,26,a+3,-3,26,a+3,-3,28,a,-3,28,RGB(13,28,26));
+    }
+    int u=t*256/(SORTIE_FRAMES-SORTIE_CLEAR-1),e=u*u>>8;
+    int x=161+(97*u>>8),y=106-(60*u>>8)-shipSin(u*13)/15;
+    launchCraft(0,x,y,150+(268*e>>8),27*256+u*4,
+                -28+shipSin(u*23)/3,14+(u>>4),tick);
+}
+#undef P
+static void departure(int race,int t) {
+    if (t>=SORTIE_CLEAR) {
+        int shot=t-SORTIE_CLEAR;
+        if (!race) unionCarrier(shot,t);
+        else if (race==1) courtCarrier(shot,t);
+        else choirCarrier(shot,t);
+        return;
+    }
+    if (race==1) { courtBerth(t); return; }
+    if (race==2) { choirBerth(t); return; }
+    int burn=t>SORTIE_RELEASE?t-SORTIE_RELEASE:0;
+    int travel=burn?18+burn*burn/5:t/2;
+    camX=burn?18-burn/2:20-t/5; camY=burn?9-burn/12:9;
+    camRoll=burn?shipSin(burn*78)/12:-9;
+    for (int i=-1;i<4;i++) launchDeck(88+i*150-travel,i+1,t);
+    if (!burn) bayDoors(t);
+    int yaw=burn?28*256-cineClamp(burn*19,0,820):30*256-t*13;
+    int scale=burn?596-burn*6:616-t/2, y=burn?104-burn/3:106;
+    int x=burn?132+burn/2:121+t/3;
+    launchCraft(race,x,y,scale,yaw,burn?shipSin(burn*69)/4:16,
+                burn?14+burn/3:t>=21?4:0,t);
+    if (t<SORTIE_RELEASE) {
+        /* Clamps are attached to the deck, not the ship. Pivot the fork
+           heads down as their pistons retract away from the hull. */
+        int r=cineClamp(t-12,0,22);
+        for (int s=-1;s<=1;s+=2) {
+            int px=128+s*(42+r*2),py=126+r/2;
+            Vertex a={px+s*4,py+20,0},b={px+s*12,py+20,0};
+            Vertex c={px+s*4,py,0},d={px-s*4,py,0};
+            face(a,b,c,d,RGB(14,16,16),116);
+            face(d,c,(Vertex){px+s*3,py-9,0},(Vertex){px-s*7,py-7,0},RGB(26,17,5),115);
+            stroke(px+s*5,py+16,px,py+2,RGB(22,25,23),114);
+        }
+    }
+}
 void cinematic(int race,int scene,unsigned tick) {
-    if (tick>=CINE_FRAMES) tick=CINE_FRAMES-1;
+    unsigned last=(scene?CINE_FRAMES:SORTIE_FRAMES)-1;
+    if (tick>last) tick=last;
     hullArtInit();
-    camX=shipSin((int)tick*39)/12;
-    camY=shipSin((int)tick*27)/30;
-    camRoll=shipSin((int)tick*50)/8;
     for (int i=0;i<64;i++) cineZ[i]=0;
     if (!scene) {
-        for (int i=0;i<4;i++) {
-            int z=120+i*150-(int)tick*4;
-            if (z+150>=64) slipSection(z,tick,i);
-        }
-        int bank=shipSin((int)tick*49)/3;
-        /* Start close to the ship's shoulder, peel off the carrier, then
-           let it pull away. Keep the silhouette above the bright limb. */
-        int x=115+(int)tick/2+shipSin((int)tick*32)/22;
-        int y=101-(int)tick/15;
-        drawShip(race,x,y,580-(int)tick*2,19*256+(int)tick*256/32,bank,tick);
+        departure(race,(int)tick);
     } else {
+        camX=shipSin((int)tick*39)/12;
+        camY=shipSin((int)tick*27)/30;
+        camRoll=shipSin((int)tick*50)/8;
         int ascent=tick>105?(int)tick-105:0;
         for (int i=0;i<3;i++) {
             int z=170+i*155-(int)tick*3;

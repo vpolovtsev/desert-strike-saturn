@@ -7,7 +7,6 @@
 #define TURN_A 0x61c00
 #define TURN_B 0x7c000
 #define TURN_BYTES (48 * 40 / 2)
-#define TURN_PALETTE (TURN_B + 12 * TURN_BYTES)
 #define PROP_A 0x68a00
 #define PROP_B 0x7ee00
 #define PROP_BYTES 1376
@@ -20,6 +19,8 @@ extern const Uint16 fieldLandmarks[];
 typedef char ChassisVramBounds[(CHASSIS_VRAM+3*KINDS*CHASSIS_BYTES<=LANDMARK_BASE &&
                                 LANDMARK_BASE+3*LANDMARK_BYTES<=SKY_BASE &&
                                 SKY_BASE+SKY_COUNT*SKY_BYTES<=TURN_A) ? 1 : -1];
+typedef char SpecialistVramBounds[(PROP_A+3*PROP_BYTES<=SPECIALIST_VRAM &&
+                                   SPECIALIST_VRAM+SPECIALIST_BYTES<=BASE_ART) ? 1 : -1];
 extern const Uint32 vistaPack[];
 extern const Uint32 portraitPorts[];
 extern const unsigned char slipwayPlate[], irisPlate[];
@@ -44,6 +45,35 @@ static void unpackPlate(const unsigned char *data,int mirror) {
             x+=n;
         }
         if (mirror) for (int x=320;x<512;x++) base[y*512+x]=base[y*512+639-x];
+    }
+}
+extern const Uint32 fleetOrbits[];
+static void orbitPlate(int race) {
+    const Uint16 *inks=(const Uint16 *)fleetOrbits+race*16;
+    volatile Uint16 *v=(volatile Uint16 *)VDP2_VRAM_A0;
+    for (int y=0;y<224;y++) if (y<16 || y>=192)
+        for (int x=0;x<320;x++) v[y*512+x]=RGB(1,1,2);
+    for (int j=0;j<2;j++) {
+        unpackCel((const unsigned char *)fleetOrbits+fleetOrbits[16+race*2+j],celScratch,3520);
+        const unsigned char *tex=(const unsigned char *)celScratch;
+        for (int y=0;y<44;y++) {
+            volatile Uint16 *row=v+(16+j*88+y*2)*512;
+            for (int x=0;x<320;x+=4) {
+                int b=*tex++;Uint16 a=inks[b>>4],c=inks[b&15];
+                row[x]=row[x+1]=row[512+x]=row[513+x]=a;
+                row[x+2]=row[x+3]=row[514+x]=row[515+x]=c;
+            }
+        }
+    }
+    unsigned int rng=race?0x87024u:0x230311u;
+    for (int i=0;i<235;i++) {
+        rng=rng*1664525u+1013904223u;int x=1+((rng>>8)%318);
+        rng=rng*1664525u+1013904223u;int y=24+((rng>>12)%161);
+        volatile Uint16 *star=v+y*512+x;
+        if ((*star&31)>6 || ((*star>>5)&31)>5) continue;
+        int hot=5+(rng>>28);
+        *star=race?RGB(hot,hot-2,hot-1):RGB(hot-2,hot-1,hot);
+        if (hot==20) star[-1]=star[1]=star[-512]=star[512]=RGB(6,5,8);
     }
 }
 extern void sectorBackdrop(void);
@@ -72,6 +102,7 @@ void art(int id) {
         sectorBackdrop();
         return;
     }
+    if (id==10 || id==11) { orbitPlate(id-10); return; }
     if (id>=7) {
         unpackPlate((const unsigned char *)portraitPorts+portraitPorts[id-7],0);
         return;
@@ -126,23 +157,56 @@ static void slab(int u, int v, int w, int d, int h, int z, Uint16 top, Uint16 le
     tile(u, v, w, d, z + h, top, depth - 1);
 }
 static int absval(int n) { return n < 0 ? -n : n; }
+Uint16 celScratch[96*80/4];
+void unpackCel(const unsigned char *p,Uint16 *dst,int bytes) {
+    unsigned char *out=(unsigned char *)dst,*end=out+bytes;
+    while (out<end) {
+        int tag=*p++;
+        if (tag<128) {
+            int n=tag+1;
+            do { *out++=*p++; } while (--n);
+        } else {
+            int n=(tag&127)+3,distance=(p[0]<<8)|p[1];p+=2;
+            do { *out=out[-distance];out++; } while (--n);
+        }
+    }
+}
+static void expandField(const Uint16 *record,int pose,Uint16 *dst) {
+    int tag=record[16+pose];
+    unpackCel((const unsigned char *)record+(tag&32767),dst,FRAME_BYTES);
+    if (tag&32768) for (int i=0;i<FRAME_BYTES/2;i++) dst[i]^=celScratch[FRAME_BYTES/2+i];
+}
+const Uint16 *loadFieldPose(const Uint16 *record,int pose) {
+    if (record[16+pose]&32768) expandField(record,0,celScratch+FRAME_BYTES/2);
+    expandField(record,pose,celScratch);
+    return celScratch;
+}
 void paintUnits(void) {
     static int resident;
     if (resident) { effectsInit(); return; }
     resident = 1;
-    volatile Uint16 *v = (volatile Uint16 *)(SpriteVRAM + TURN_A);
-    const Uint16 *turn = meridianTurns;
-    for (int i=0; i<24*TURN_BYTES/2; i++) v[i] = *turn++;
-    v = (volatile Uint16 *)(SpriteVRAM + TURN_B);
-    for (int i=0; i<(12*TURN_BYTES+96)/2; i++) v[i] = *turn++;
+    const Uint16 *turn=unpackWords(meridianTurns,(volatile Uint16 *)(SpriteVRAM+TURN_A),24*TURN_BYTES/2);
+    unpackWords(turn,(volatile Uint16 *)(SpriteVRAM+TURN_B),12*TURN_BYTES/2);
+    volatile Uint16 *v;
     const Uint16 *prop = biomeProps;
     v = (volatile Uint16 *)(SpriteVRAM + PROP_A);
     for (int i = 0; i < 3 * PROP_BYTES / 2; i++) v[i] = *prop++;
     v = (volatile Uint16 *)(SpriteVRAM + PROP_B);
     for (int i = 0; i < 3 * PROP_BYTES / 2; i++) v[i] = *prop++;
-    v = (volatile Uint16 *)(SpriteVRAM + CHASSIS_VRAM);
-    for (int i = 0; i < 3*KINDS*CHASSIS_BYTES/2; i++)
-        v[i] = wingFrames[i];
+    v = (volatile Uint16 *)(SpriteVRAM + SPECIALIST_VRAM);
+    for (int i = 0; i < SPECIALIST_BYTES/2; i++) v[i] = specialistCluts[i];
+    v=(volatile Uint16 *)(SpriteVRAM+CHASSIS_VRAM);
+    for (int k=0;k<3*KINDS;k++) {
+        const Uint16 *record=(const Uint16 *)((const unsigned char *)wingFrames+wingFrames[k]);
+        for (int i=0;i<16;i++) *v++=record[i];
+        Uint16 *idle=celScratch+FRAME_BYTES/2;
+        expandField(record,0,idle);
+        for (int i=0;i<FRAME_BYTES/2;i++) *v++=idle[i];
+        for (int pose=1; pose<8; pose++) {
+            expandField(record,pose,celScratch);
+            for (int i=0; i<FRAME_BYTES/2; i++) *v++=celScratch[i];
+        }
+    }
     v=(volatile Uint16 *)(SpriteVRAM+LANDMARK_BASE);
     for (int i=0;i<3*LANDMARK_BYTES/2;i++) v[i]=fieldLandmarks[i];
     v = (volatile Uint16 *)(SpriteVRAM + BASE_ART);
@@ -182,15 +246,14 @@ static void drawVehicle(int s, int i) {
     tile(pos.u - 4, pos.v + 4, 7, 2, 0, s ? RGB(31, 9, 8) : RGB(7, 28, 23), 460);
     if (v->variant)
         tile(pos.u + 3, pos.v + 4, 3, 2, 1, RGB(31, 22, 6), 459);
-    static const unsigned char stride[8] = {1,2,3,4,5,4,3,2};
     int pose = v->flash ? (v->flash >= 4 ? 6 : 7)
-               : game.fighting && !v->cooldown ? stride[((game.tick >> 2) + i) & 7] : 0;
+               : game.fighting && !v->cooldown ? 1 + ((game.tick >> 2) + i) % 5 : 0;
     int addr = CHASSIS_VRAM + chassisIndex(race,k)*CHASSIS_BYTES;
     SPRITE sprite = {0};
     Point facing = heading[v->facing];
     sprite.CTRL = (facing.u - facing.v < 0 || (facing.u == facing.v && s)) ? 0x10 : 0;
     sprite.PMOD = 0x88;
-    sprite.COLR = addr/8;
+    sprite.COLR = (v->variant ? SPECIALIST_VRAM + chassisIndex(race,k)*32 : addr)/8;
     sprite.SIZE = (6 << 8) | 40;
     sprite.SRCA = (addr + 32 + pose*FRAME_BYTES)/8;
     if (!race && k < 3) {
@@ -201,7 +264,6 @@ static void drawVehicle(int s, int i) {
         if (a >= 0) {
             int addr = a == 2 ? TURN_B : TURN_A + a*12*TURN_BYTES;
             static const unsigned char turnPose[8] = {0,1,1,2,2,1,3,0};
-            sprite.COLR = (TURN_PALETTE + k*32)/8;
             sprite.SRCA = (addr + (4*k+turnPose[pose])*TURN_BYTES)/8;
         }
     }

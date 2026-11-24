@@ -1,4 +1,4 @@
-"""Render Meridian's units and buildings with a deterministic CPU mesh renderer.
+"""Render the Meridian fortifications and supply shared polygon primitives.
 
 Run from any directory: python tools/meridian_art.py
 Requires Pillow and NumPy; no renderer, network, GPU, or external artwork.
@@ -58,73 +58,6 @@ class Scene:
         for i in range(sides):
             j = (i + 1) % sides
             self.face((a[i], a[j], b[j], b[i]), color, emissive)
-
-
-def kite(pose):
-    s = Scene()
-    # Forward is +X in every pose; pod pitch and exhaust length animate separately.
-    s.box((0, 0, 1.20), (2.35, 1.05, .45), ARMOR)
-    s.box((.35, 0, 1.48), (1.12, .82, .20), PALE)
-    s.box((.60, 0, 1.62), (.64, .65, .12), GLASS)
-    s.box((1.15, 0, 1.19), (.42, .58, .27), ORANGE)
-    for y in (-.85, .85):
-        s.box((-.25, y, 1.08), (2.65, .20, .18), DARK)
-        s.box((-.48, y, 1.15 + (.08 if pose == 1 else -.05 if pose == 3 else 0)),
-              (1.42, .50, .37), ARMOR)
-        s.box((-.45, y, 1.37), (.72, .52, .08), PALE)
-        s.beam((-1.30, y, 1.12), (-1.04, y, 1.12), .21, BLACK)
-        s.beam((-1.31 - (.28 if pose == 2 else .12), y, 1.12),
-               (-1.31, y, 1.12), .11, GLOW, emissive=True)
-        s.box((.72, y, 1.08), (.28, .32, .12), ORANGE)
-    s.box((-.35, 0, 1.79), (.55, .13, .28), PALE)
-    return s
-
-
-def rig(pose, stride=None):
-    s = Scene()
-    s.box((0, 0, 1.65), (1.55, 1.18, .95), DARK)
-    s.box((.08, 0, 1.91), (1.45, 1.28, .45), ARMOR)
-    s.box((.20, 0, 2.17), (1.10, 1.05, .12), PALE)
-    s.box((.80, 0, 1.88), (.12, .70, .35), GLASS)
-    s.box((-.18, 0, 2.30), (.38, .44, .17), ORANGE)
-    for x in (-.58, .58):
-        for y in (-.62, .62):
-            # Alternating articulated legs, rather than flipping the whole sprite.
-            step = ((0, .20, 0, -.20)[pose] if stride is None else stride) * (1 if x*y > 0 else -1)
-            hip = (x, y, 1.48)
-            knee = (x + step, y * 1.45, .80 + abs(step)*.3)
-            foot = (x + step*1.6, y * 1.65, .18)
-            s.beam(hip, knee, .18, ARMOR)
-            s.beam(knee, foot, .13, DARK)
-            s.beam((x+.12, y, 1.43), (knee[0]+.12, knee[1], knee[2]), .045, PALE)
-            s.beam((knee[0], knee[1]-.13, knee[2]),
-                   (knee[0], knee[1]+.13, knee[2]), .17, ORANGE)
-            s.box(foot, (.62, .42, .16), BLACK)
-    for y in (-.5, .5):
-        s.box((-.22, y, 1.97), (.55, .12, .25), PALE)
-    return s
-
-
-def crawler(pose):
-    s = Scene()
-    for y in (-.73, .73):
-        s.box((0, y, .35), (2.75, .52, .52), BLACK)
-        s.box((0, y, .59), (2.60, .53, .10), DARK)
-        for x in (-.92, -.46, 0, .46, .92):
-            s.box((x, y*1.37, .36), (.10, .05, .34), ARMOR)
-    s.box((-.12, 0, .72), (2.35, 1.15, .45), ARMOR)
-    s.box((-.25, 0, .98), (1.55, .92, .18), PALE)
-    s.box((-.70, 0, 1.18), (.65, .75, .34), DARK)
-    s.box((-.75, 0, 1.39), (.45, .58, .12), TEAL)
-    recoil = (.0, -.26, -.45, -.12)[pose]
-    start = (-.65 + recoil, 0, 1.40)
-    end = (1.70 + recoil, 0, 1.66)
-    s.beam(start, end, .16, DARK, 10)
-    s.beam((1.60+recoil, 0, 1.65), (1.83+recoil, 0, 1.68), .23, ORANGE)
-    for x in (-.35, .05, .45, .85, 1.25):
-        z = 1.40 + (x+.65)*.26/2.35
-        s.beam((x+recoil, 0, z), (x+.10+recoil, 0, z+.01), .235, TEAL, 10)
-    return s
 
 
 def foundation(s, width, depth):
@@ -195,19 +128,6 @@ def rotated(vertices, angle):
     return vertices @ matrix.T
 
 
-def unit_scale(scenes, angles, bounds):
-    """Fit every pose and bearing around the same projected world origin."""
-    points = np.concatenate([project(rotated(v, angle))
-                             for scene in scenes for angle in angles
-                             for v, _, _ in scene.faces])
-    w, h = bounds
-    left = max(0.01, -points[:, 0].min())
-    right = max(0.01, points[:, 0].max())
-    above = max(0.01, -points[:, 1].min())
-    below = max(0.01, points[:, 1].max())
-    return min((w/2-1)/left, (w/2-1)/right, (h-6)/above, 6/below)
-
-
 def render(scene, size, angle=0, scale=None, max_size=None):
     # Rotate actual geometry, not a flattened sprite; all bearings retain their origin.
     faces = [(rotated(v, angle), color, emissive) for v, color, emissive in scene.faces]
@@ -254,75 +174,6 @@ def pack(images):
     return bytes(data)
 
 
-def pack_turns(frames):
-    """Three bearings, three kinds, four poses; then one 16-word CLUT per kind."""
-    palettes = []
-    for kind in range(3):
-        pixels = []
-        for angle in range(3):
-            for pose in range(4):
-                a = np.asarray(frames[angle][kind][pose])
-                pixels.append(a[:, :, :3][a[:, :, 3] >= 80])
-        pixels = np.concatenate(pixels)
-        sample = Image.fromarray(pixels.reshape(1, -1, 3))
-        quantized = sample.quantize(colors=15, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE)
-        raw = np.asarray(quantized.getpalette()[:45], dtype=np.uint8).reshape(15, 3) >> 3
-        # Quantization in 8-bit space can collapse two colors in RGB555.
-        colors = []
-        for color in raw.tolist():
-            if color not in colors:
-                colors.append(color)
-        unique, counts = np.unique(pixels >> 3, axis=0, return_counts=True)
-        for i in np.argsort(-counts):
-            if len(colors) == 15:
-                break
-            color = unique[i].tolist()
-            if color not in colors:
-                colors.append(color)
-        if len(colors) != 15:
-            raise ValueError("not enough distinct opaque RGB555 colors")
-        palettes.append(np.asarray(colors, dtype=np.int16))
-
-    data = bytearray()
-    for angle in range(3):
-        for kind in range(3):
-            palette = palettes[kind]
-            for frame in frames[angle][kind]:
-                rgba = np.asarray(frame)
-                rgb = (rgba[:, :, :3] >> 3).astype(np.int16)
-                distance = ((rgb[:, :, None, :] - palette[None, None, :, :]) ** 2).sum(axis=3)
-                indices = np.argmin(distance, axis=2).astype(np.uint8) + 1
-                indices[rgba[:, :, 3] < 80] = 0
-                data.extend(((indices[:, 0::2] << 4) | indices[:, 1::2]).tobytes())
-    for palette in palettes:
-        data.extend(b"\0\0")
-        for r, g, b in palette:
-            word = 0x8000 | int(r) | (int(g) << 5) | (int(b) << 10)
-            data.extend(word.to_bytes(2, "big"))
-    return bytes(data)
-
-
-def unpack_turns(data):
-    """Decode the actual VDP1 bytes, including CLUTs, for the preview sheet."""
-    frame_size = 48 * 40 // 2
-    palette_offset = 36 * frame_size
-    result = []
-    for i in range(36):
-        packed = np.frombuffer(data[i*frame_size:(i+1)*frame_size], dtype=np.uint8)
-        indices = np.empty(packed.size * 2, dtype=np.uint8)
-        indices[0::2], indices[1::2] = packed >> 4, packed & 15
-        kind = (i // 4) % 3
-        palette = np.frombuffer(data[palette_offset+kind*32:palette_offset+(kind+1)*32], dtype=">u2")
-        words = palette[indices].reshape(40, 48)
-        rgba = np.empty((40, 48, 4), dtype=np.uint8)
-        rgba[:, :, 0] = (words & 31) * 255 // 31
-        rgba[:, :, 1] = ((words >> 5) & 31) * 255 // 31
-        rgba[:, :, 2] = ((words >> 10) & 31) * 255 // 31
-        rgba[:, :, 3] = np.where(indices.reshape(40, 48), 255, 0)
-        result.append(Image.fromarray(rgba))
-    return result
-
-
 def unpack(data, size):
     w, h = size
     words = np.frombuffer(data, dtype=">u2").reshape(h, w)
@@ -344,30 +195,15 @@ def sheet(frames, columns, size, path):
 
 def main():
     PREVIEW.mkdir(parents=True, exist_ok=True)
-    angles = (0, 45, -90, -135)
-    models = [[make(pose) for pose in range(4)] for make in (kite, rig, crawler)]
-    scales = [unit_scale(scenes, angles, bounds) for scenes, bounds in
-              zip(models, ((35, 32), (42, 30), (46, 27)))]
-    all_frames = [[[render(scene, (48, 40), angle, scales[kind])
-                    for scene in scenes]
-                   for kind, scenes in enumerate(models)] for angle in angles]
-    unit_frames = [frame for kind in all_frames[0] for frame in kind]
-    turns_data = pack_turns(all_frames[1:])
     building_frames = [render(make(), (56, 48), max_size=size) for make, size in
                        zip((sentry, battery, habitat), ((28, 26), (37, 34), (53, 45)))]
-    unit_data = pack(unit_frames)
     building_path = ROOT / "assets" / "buildings.spr"
     old = building_path.read_bytes()
     frame_bytes = 56 * 48 * 2
     if len(old) != 9 * frame_bytes:
         raise ValueError("buildings.spr must contain exactly nine 56x48 RGB555 frames")
     building_data = pack(building_frames) + old[3*frame_bytes:]
-    (ROOT / "assets" / "union.spr").write_bytes(unit_data)
-    (ROOT / "assets" / "union-turns.bin").write_bytes(turns_data)
     building_path.write_bytes(building_data)
-    sheet([unpack(unit_data[i:i+48*40*2], (48, 40))
-           for i in range(0, len(unit_data), 48*40*2)], 4, (48, 40), PREVIEW / "meridian_units_packed.png")
-    sheet(unpack_turns(turns_data), 4, (48, 40), PREVIEW / "meridian_turns_packed.png")
     sheet([unpack(building_data[i:i+frame_bytes], (56, 48))
            for i in range(0, len(building_data), frame_bytes)], 3, (56, 48), PREVIEW / "meridian_buildings_packed.png")
 

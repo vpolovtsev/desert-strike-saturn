@@ -271,13 +271,13 @@ void meter(int x, int y, int w, int value, int max, int color) {
             pixel(x + i, y + j, i % 8 == 7 ? palettes[theme].paper
                   : i < filled ? color : palettes[theme].edge);
 }
-void portrait(int race, int kind) {
-    int key = chassisIndex(race,kind);
+void portrait(int race, int kind, int variant) {
+    int key = chassisIndex(race,kind)*2 + variant;
     if (portraitKey == key)
         return;
     portraitKey = key;
-    const Uint16 *clut = chassisPalette(race,kind);
-    const unsigned char *src = (const unsigned char *)(clut + 16);
+    const Uint16 *clut = unitPalette(race,kind,variant);
+    const unsigned char *src = (const unsigned char *)loadFieldPose(chassisPalette(race,kind),0);
     for (int y = 0; y < 32; y++)
         for (int x = 0; x < 39; x++) {
             Uint16 c = chassisPixel(clut,src,(y * 40 / 32) * 48 + x * 48 / 39);
@@ -288,23 +288,33 @@ void portrait(int race, int kind) {
             pixel(5 + x, 169 + y, c);
         }
 }
-void armoryCard(int race, int kind, int variant, int pose) {
-    int key = 16 + chassisIndex(race,kind)*2 + variant;
+void armoryCard(int race, int kind, int variant, int view, int pose) {
+    int key = 3*KINDS*2 + chassisIndex(race,kind)*2 + variant;
     int changed = key != portraitKey;
-    if (!changed && cardPose == pose) return;
+    int image = view ? view : 5+pose;
+    if (!changed && cardPose == image) return;
     portraitKey = key;
-    cardPose = pose;
+    cardPose = image;
     int ink = accent[race];
-    const Uint16 *clut = chassisPalette(race,kind);
-    const unsigned char *src = (const unsigned char *)(clut + 16) + pose*FRAME_BYTES;
-    /* Each CLUT pixel fills a 2x2 block. Skip unchanged animation ticks. */
-    for (int y=0;y<40;y++) {
-        volatile Uint16 *out = hud + (42+y*2)*512 + 16;
-        for (int x=0;x<48;x++) {
-            int c=chassisPixel(clut,src,48*y+x);
-            if (!c) c=(x%8==0 || y%8==0) ? palettes[theme].edge : palettes[theme].paper;
-            out[0]=out[1]=out[512]=out[513]=c;
-            out += 2;
+    const Uint16 *clut = unitPalette(race,kind,variant);
+    const unsigned char *src;
+    if (view) {
+        const unsigned char *p = (const unsigned char *)studioViews +
+                                 studioViews[chassisIndex(race,kind)*4+view-1];
+        unpackCel(p,celScratch,sizeof(celScratch));
+        src = (const unsigned char *)celScratch;
+    } else {
+        src=(const unsigned char *)loadFieldPose(chassisPalette(race,kind),pose);
+    }
+    /* A quiet matte and fine grid appear only through transparent pixels. */
+    Uint16 matte = theme==0 ? RGB(6,10,10) : theme==1 ? RGB(8,8,13) : RGB(12,7,11);
+    Uint16 grid = theme==0 ? RGB(7,11,11) : theme==1 ? RGB(9,9,14) : RGB(13,8,12);
+    for (int y=0; y<80; y++) {
+        volatile Uint16 *out = hud + (42+y)*512 + 16;
+        for (int x=0; x<96; x++) {
+            int c = view ? chassisPixel(clut,src,96*y+x)
+                         : chassisPixel(clut,src,48*(y/2)+x/2);
+            out[x] = c ? c : ((x%16==0 || y%16==0) ? grid : matte);
         }
     }
     if (!changed) return;

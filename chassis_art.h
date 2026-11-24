@@ -1,14 +1,35 @@
 #ifndef CHASSIS_ART_H
 #define CHASSIS_ART_H
 
-/* Each VDP1 chassis uses one RGB555 palette and eight 48x40 nibble frames.
-   The same bytes drive the command-deck portraits without a second atlas. */
+/* Packed records expand to one palette and eight resident 48x40 frames. */
 #include "display.h"
 enum { FRAME_BYTES = 48*40/2, CHASSIS_BYTES = 32+8*FRAME_BYTES, CHASSIS_VRAM = 0x40000 };
-extern const Uint16 wingFrames[];
+enum { SPECIALIST_VRAM = 0x69a20, SPECIALIST_BYTES = 3*KINDS*32 };
+extern const Uint32 wingFrames[];
+extern const Uint32 studioViews[];
+extern const Uint16 specialistCluts[];
+/* Scratch is only shared across mutually exclusive load-screen/armory work.
+   Saturn VRAM is word-written; the LZ window is always ordinary work RAM. */
+extern Uint16 celScratch[96*80/4];
+void unpackCel(const unsigned char *p,Uint16 *dst,int bytes);
+const Uint16 *loadFieldPose(const Uint16 *record,int pose);
 static inline int chassisIndex(int race, int kind) { return race*KINDS + kind; }
 static inline const Uint16 *chassisPalette(int race, int kind) {
-    return wingFrames + chassisIndex(race,kind)*(CHASSIS_BYTES/2);
+    return (const Uint16 *)((const unsigned char *)wingFrames +
+                            wingFrames[chassisIndex(race,kind)]);
+}
+/* Packets contain either a run of zero words or literal words. */
+static inline const Uint16 *unpackWords(const Uint16 *src, volatile Uint16 *dst, int words) {
+    volatile Uint16 *end = dst + words;
+    while (dst < end) {
+        int tag = *src++, n = tag & 0x7fff;
+        if (tag & 0x8000) do { *dst++ = 0; } while (--n);
+        else do { *dst++ = *src++; } while (--n);
+    }
+    return src;
+}
+static inline const Uint16 *unitPalette(int race, int kind, int variant) {
+    return variant ? specialistCluts + chassisIndex(race,kind)*16 : chassisPalette(race,kind);
 }
 static inline Uint16 chassisPixel(const Uint16 *clut, const unsigned char *frame, int pixel) {
     int n = frame[pixel>>1];

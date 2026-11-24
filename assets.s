@@ -8,6 +8,14 @@ _vistaPack:
 _wingFrames:
     .incbin "assets/wing-frames.bin"
     .align 2
+    .global _specialistCluts
+_specialistCluts:
+    .incbin "assets/specialist-cluts.bin"
+    .align 2
+    .global _studioViews
+_studioViews:
+    .incbin "assets/studio-views.bin"
+    .align 2
     .global _installationSpans
 _installationSpans:
     .incbin "assets/buildings.spans"
@@ -51,3 +59,7 @@ _portraitPorts:
     .global _yardMaterials
 _yardMaterials:
     .incbin "assets/yard-materials.bin"
+    .align 2
+    .global _fleetOrbits
+_fleetOrbits:
+    .incbin "assets/fleet-orbits.bin"

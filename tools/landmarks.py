@@ -4,7 +4,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 from meridian_art import Scene, render, DARK, PALE, ARMOR, ORANGE, GLASS, TEAL
-from second_signal_models import egg,spindle,hoop,IVORY,GILT,ONYX,CERAMIC,LENS,HORN,SHELL,SAP,VEIN,CHITIN
+from mesh_detail import egg,spindle,hoop,IVORY,GILT,ONYX,CERAMIC,LENS,HORN,SHELL,SAP,VEIN,CHITIN
 from wing_art import quantize
 ROOT=Path(__file__).resolve().parents[1]
 

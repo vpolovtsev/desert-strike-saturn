@@ -15,6 +15,7 @@ static int race, locale, choice, skirmish, column, row, kind, destination, shoul
 static int node, dock, travel, variant, moving = -1, dirtyLog;
 static int manual, reel, reelPreview;
 static int previousKind, previousVariant;
+static int armoryView;
 static const char *message = "";
 static unsigned frame,registryStart;
 static int follow;
@@ -123,8 +124,8 @@ static void briefing(void) {
 static void startReel(int scene, int preview) {
     reel=scene; reelPreview=preview; travel=0;
     change(CINEMA);
-    art(5+scene);
-    playFx(scene ? SFX_CONFIRM : SFX_JUMP);
+    art(scene?6:race?9+race:5);
+    playFx(scene?SFX_CONFIRM:SFX_LATCH+race*2);
 }
 static void deployOperation(void) {
     operation(race, theaterFor(race,node), defenderFor(race,node), node,
@@ -185,13 +186,13 @@ static void control(Uint16 down, Uint16 press) {
             else deployOperation();
         }
     } else if (screen == CINEMA) {
-        if (++travel>=CINE_FRAMES || (press & PER_DGT_ST)) {
+        if (++travel>=(reel?CINE_FRAMES:SORTIE_FRAMES) || (press & PER_DGT_ST)) {
             if (reelPreview) {
                 if (!reel && (logbook.cleared[race] & (1<<BLACK_IRIS))) startReel(1,1);
                 else fleet();
             } else if (reel) chart(1);
             else deployOperation();
-        }
+        } else if (!reel && travel==SORTIE_RELEASE) playFx(SFX_IGNITION+race*2);
     } else if (screen == FIELD) {
         cameraInput(down, press);
         if ((press & PER_DGT_TY) || (game.fighting && (press & PER_DGT_ST))) {
@@ -221,6 +222,7 @@ static void control(Uint16 down, Uint16 press) {
             if (press & PER_DGT_TC) {
                 previousKind = kind;
                 previousVariant = variant;
+                armoryView = 1;
                 change(LOADOUT);
                 return;
             }
@@ -270,6 +272,7 @@ static void control(Uint16 down, Uint16 press) {
             if (game.kits & (1 << kind)) { variant = !variant; message = ""; }
             else message = "Contract required for this kit";
         }
+        if (press & PER_DGT_TZ) armoryView = (armoryView + 1) % 5;
         if (press & PER_DGT_TX) {
             int before = game.credits[0];
             message = refit(0,column,row,kind,variant);
@@ -336,7 +339,7 @@ static void hud(void) {
     left(226,7,58,UI_LABEL,"ENEMY CORE");  uiNumber(287,7,24,game.base[1],UI_VALUE);
     meter(9,19,72,game.base[0],24,RGB(7,28,23));
     meter(226,19,85,game.base[1],game.mission==BLACK_IRIS?48:24,RGB(31,9,8));
-    box(0,164,320,60); portrait(race,kind); radar();
+    box(0,164,320,60); portrait(race,kind,variant); radar();
     left(51,168,188,UI_TITLE,live?"Field telemetry":variant?kitName[race][kind]:units[race][kind].name);
     if (live) {
         int warn=game.mission==BLACK_IRIS && game.tick%PULSE_PERIOD>=PULSE_PERIOD-PULSE_WARNING;
@@ -418,12 +421,14 @@ static void armory(void) {
         {"Burst downs light scouts and broods","Plate blunts repeated light volleys","Range punishes slow siege lines","Pair with a plated frontline","Screen the Ram to build siege power"},
         {"Shield absorbs the opening barrage","Arcs punish a packed formation","Charged volleys crack plated units","Keep close to the opening shield wall","Bring against shields and plating"},
         {"Two bodies overwhelm single shots","Recovery outlasts light skirmishers","Splash trades up against a cluster","Keep wounded brood near the Moth","Every third strike breaks the line"}};
+    static const char *const views[]={"Z view: live","Z view: hero","Z view: flank",
+                                      "Z view: rear","Z view: action"};
     box(7,3,306,33); cockpitSeal(15,10);
     left(40,8,160,UI_TITLE,units[race][kind].name);
     right(202,9,100,UI_VALUE,variant?kitName[race][kind]:"Standard pattern");
     left(40,23,70,UI_LABEL,"ARMORY / HIRE"); uiNumber(111,23,19,unitCost(race,kind,variant),UI_VALUE);
     right(174,23,95,UI_LABEL,"TREASURY"); uiNumber(274,23,28,game.credits[0],UI_VALUE);
-    box(8,39,112,86);box(124,39,188,86);armoryCard(race,kind,variant,(frame>>3)&7);
+    box(8,39,112,86);box(124,39,188,86);armoryCard(race,kind,variant,armoryView,(frame>>3)&7);
     box(7,128,306,92);
     left(18,135,284,UI_BODY,variant?kitInfo[race][kind]:units[race][kind].ability);
     left(18,148,284,UI_HINT,counters[race][kind]);
@@ -431,7 +436,7 @@ static void armory(void) {
     left(18,176,284,UI_LABEL,(game.kits&(1<<kind))?"Up/down: standard or specialist":
          kind>=3?"Kit locked: clear the gauntlet contract":kind==2?"Kit locked: clear the second contract":"Kit locked: clear the first contract");
     left(18,191,284,UI_BODY,"X refit cell     A equip     B return");
-    left(18,205,284,UI_HINT,"Left/right browse     Cycle is measured in ticks");
+    left(18,205,130,UI_HINT,"Left/right browse"); right(150,205,152,UI_HINT,views[armoryView]);
 }
 static void commands(void) {
     int works=screen==WORKS;
@@ -461,6 +466,23 @@ static void commands(void) {
     left(28,178,262,UI_BODY,message);
     left(28,201,262,UI_HINT,works?"A upgrade     B return to deployment":"A select     B resume");
 }
+static void flightDeck(void) {
+    static const char *const carrierName[]={"Wayline Seven","Corona of Hours","Mother-of-Echoes"};
+    static const char *const heading[][3]={{"BAY 07","CATAPULT","FLYBY"},
+        {"VOTIVE GATE","ASCENSION","FLYBY"},{"BROOD THROAT","EXHALATION","FLYBY"}};
+    static const char *const call[][3]={
+        {"Dock control / Magnetic jaws released","Engines lit / Runway clear","Carrier astern / Survey vector set"},
+        {"First bell / The Votive Gate awakens","The crown parts / Ascend in procession","The Hours turn / Go in grace"},
+        {"The ribs open / A new voice stirs","Breathe out / The clutch takes flight","Mother listens / The brood answers"}};
+    int beat=travel<SORTIE_RELEASE?0:travel<SORTIE_CLEAR?1:2;
+    cinematic(race,reel,(unsigned)travel);
+    box(0,0,320,23);box(0,187,320,37);
+    left(12,7,209,UI_TITLE,reel?"Black Iris extraction":carrierName[race]);
+    right(222,8,85,UI_LABEL,reel?"RECOVERY":heading[race][beat]);
+    left(12,194,192,UI_VALUE,fleetName[race]);right(219,194,88,UI_HINT,"Start to skip");
+    left(12,209,295,UI_BODY,reel?(travel<65?"Iris fracture / Hold your heading":
+         "Clear of debris / Signal restored"):call[race][beat]);
+}
 static void draw(void) {
     backdropMotion(frame,screen==FIELD || screen==RESULT);
     switch (screen) {
@@ -470,14 +492,7 @@ static void draw(void) {
     case FLEET: registry();break;
     case CHART: case FLIGHT: navigation();break;
     case BRIEF: transmission();break;
-    case CINEMA:
-        cinematic(race,reel,(unsigned)travel);
-        box(0,0,320,23);box(0,187,320,37);
-        left(12,7,218,UI_TITLE,reel?"Black Iris extraction":"Carrier departure");
-        right(231,8,76,UI_LABEL,reel?"RECOVERY":"FLIGHT DECK");
-        left(12,194,192,UI_VALUE,fleetName[race]);right(219,194,88,UI_HINT,"Start to skip");
-        left(12,209,295,UI_BODY,reel?(travel<65?"Iris fracture / Hold your heading":"Clear of debris / Signal restored"):
-             (travel<76?"Rails live / Departure authorized":"Free flight / Orbital insertion"));break;
+    case CINEMA: flightDeck();break;
     case LOADOUT: armory();break;
     case FIELD: arena(column,row,!game.fighting);effectsDraw();hud();break;
     case RESULT: {

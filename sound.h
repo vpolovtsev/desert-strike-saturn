@@ -10,7 +10,13 @@ enum {
     SFX_UNION,
     SFX_COURT,
     SFX_CHOIR,
-    SFX_BREACH
+    SFX_BREACH,
+    SFX_LATCH,
+    SFX_IGNITION,
+    SFX_VOTIVE,
+    SFX_ASCENT,
+    SFX_INHALE,
+    SFX_EXHALE
 };
 
 void playFx(int cue);
