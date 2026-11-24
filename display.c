@@ -3,33 +3,67 @@
 #define TEX_BASE 0x40000
 #define BASE_ART 0x6a000
 #define ROAD_ART 0x76000
+/* The two gaps straddling effects/ground hold 36 four-bit directional frames.
+   All poses of one chassis share its RGB555 lookup table. SRCA/COLR use 8-byte units. */
+#define TURN_A 0x61c00
+#define TURN_B 0x7c000
+#define TURN_BYTES (48 * 40 / 2)
+#define TURN_PALETTE (TURN_B + 12 * TURN_BYTES)
+#define PROP_A 0x68a00
+#define PROP_B 0x7ee00
+#define PROP_BYTES 1376
+extern const Uint16 biomeProps[];
+extern const Uint16 meridianTurns[];
 extern const Uint16 buildings[], roads[];
 #define FRAME_PIXELS (48 * 40)
 extern const Uint16 unitFrames[];
 extern const unsigned char pictures[];
+extern void sectorBackdrop(void);
 const Uint16 accent[] = {RGB(30, 18, 7), RGB(13, 26, 30), RGB(16, 27, 10)};
 static const Uint16 ground[] = {RGB(19, 11, 7), RGB(10, 11, 17), RGB(9, 15, 12)};
 static const Uint16 shade[] = {RGB(12, 7, 5), RGB(6, 7, 12), RGB(5, 9, 8)};
 int camera;
 static int currentArt = -1;
+static int revealArt;
 void art(int id) {
+    slScrPosNbg1(0, 0);
     if (id == currentArt)
         return;
     currentArt = id;
-    const unsigned char *paletteBytes = pictures + id * (512 + 320 * 224),
-                        *pix = paletteBytes + 512;
+    /* VDP2 is scanned while the SH-2 writes its bitmap. Hold the cut until
+       the matching VDP1 list and complete HUD have reached scanout. */
+    slTVOff();
+    slSynch();
+    revealArt = 1;
     Uint16 colors[256];
-    for (int i = 0; i < 256; i++)
-        colors[i] = (paletteBytes[i * 2] << 8) | paletteBytes[i * 2 + 1];
     slBitMapNbg1(COL_TYPE_32768, BM_512x256, (void *)VDP2_VRAM_A0);
     slPriorityNbg1(1);
     slPrioritySpr0(4);
     slPriorityNbg0(7);
     slScrAutoDisp(NBG0ON | NBG1ON);
+    if (id == 4) {
+        sectorBackdrop();
+        return;
+    }
+    const unsigned char *paletteBytes = pictures + id * (512 + 320 * 224),
+                        *pix = paletteBytes + 512;
+    for (int i = 0; i < 256; i++)
+        colors[i] = (paletteBytes[i * 2] << 8) | paletteBytes[i * 2 + 1];
     volatile Uint16 *v = (volatile Uint16 *)VDP2_VRAM_A0;
-    for (int y = 0; y < 224; y++)
+    for (int y = 0; y < 224; y++) {
         for (int x = 0; x < 320; x++)
             v[y * 512 + x] = colors[*pix++];
+        /* Mirrored extension keeps panning inside initialized bitmap pixels. */
+        for (int x = 320; x < 512; x++)
+            v[y * 512 + x] = v[y * 512 + 639 - x];
+    }
+}
+void present(void) {
+    slSynch();
+    if (revealArt) {
+        revealArt = 0;
+        slTVOn();
+    }
 }
 Point project(int u, int v, int z) {
     Point p = {160 + u - camera - v + WIDTH / 2, 111 + (u - camera + v - WIDTH / 2) / 2 - z};
@@ -79,14 +113,27 @@ void number(int x, int y, int n) {
 }
 static int absval(int n) { return n < 0 ? -n : n; }
 void paintUnits(void) {
-    volatile Uint16 *v = (volatile Uint16 *)(SpriteVRAM + TEX_BASE);
+    static int resident;
+    if (resident) { effectsInit(); return; }
+    resident = 1;
+    volatile Uint16 *v = (volatile Uint16 *)(SpriteVRAM + TURN_A);
+    const Uint16 *turn = meridianTurns;
+    for (int i=0; i<24*TURN_BYTES/2; i++) v[i] = *turn++;
+    v = (volatile Uint16 *)(SpriteVRAM + TURN_B);
+    for (int i=0; i<(12*TURN_BYTES+96)/2; i++) v[i] = *turn++;
+    const Uint16 *prop = biomeProps;
+    v = (volatile Uint16 *)(SpriteVRAM + PROP_A);
+    for (int i = 0; i < 3 * PROP_BYTES / 2; i++) v[i] = *prop++;
+    v = (volatile Uint16 *)(SpriteVRAM + PROP_B);
+    for (int i = 0; i < 3 * PROP_BYTES / 2; i++) v[i] = *prop++;
+    v = (volatile Uint16 *)(SpriteVRAM + TEX_BASE);
     for (int i = 0; i < 9 * 4 * FRAME_PIXELS; i++)
         v[i] = unitFrames[i];
     v = (volatile Uint16 *)(SpriteVRAM + BASE_ART);
     for (int i = 0; i < 9 * 56 * 48; i++)
         v[i] = buildings[i];
     v = (volatile Uint16 *)(SpriteVRAM + ROAD_ART);
-    for (int i = 0; i < 3 * 32 * 64; i++)
+    for (int i = 0; i < 6 * 32 * 64; i++)
         v[i] = roads[i];
     effectsInit();
 }
@@ -108,8 +155,10 @@ static void drawVehicle(int s, int i) {
         return;
     int race = game.race[s], k = v->kind, depth = depthAt(pos);
     Point p = project(pos.u, pos.v, 0);
-    tile(pos.u - 5, pos.v - 3, 12, 8, 0, shade[game.race[1]], 464);
+    tile(pos.u - 5, pos.v - 3, 12, 8, 0, shade[game.locale], 464);
     tile(pos.u - 4, pos.v + 4, 7, 2, 0, s ? RGB(31, 9, 8) : RGB(7, 28, 23), 460);
+    if (v->variant)
+        tile(pos.u + 3, pos.v + 4, 3, 2, 1, RGB(31, 22, 6), 459);
     int pose = 0;
     if (v->flash)
         pose = 3;
@@ -122,6 +171,18 @@ static void drawVehicle(int s, int i) {
     sprite.PMOD = 0xa8;
     sprite.SIZE = (6 << 8) | 40;
     sprite.SRCA = (TEX_BASE + index * FRAME_PIXELS * 2) / 8;
+    if (!race) {
+        /* Meridian is rendered from the model's actual bearing rather than
+           making a head-on advance look like a sideways slide. */
+        static const signed char angle[8] = {-1,0,-1,1,1,2,1,-1};
+        int a = angle[v->facing];
+        if (a >= 0) {
+            int addr = a == 2 ? TURN_B : TURN_A + a*12*TURN_BYTES;
+            sprite.PMOD = 0x88;
+            sprite.COLR = (TURN_PALETTE + k*32)/8;
+            sprite.SRCA = (addr + (4*k+pose)*TURN_BYTES)/8;
+        }
+    }
     sprite.XA = p.u - 160 - 24;
     sprite.YA = p.v - 112 - 36;
     if (race == 1 && k > 0 && game.fighting)
@@ -129,7 +190,11 @@ static void drawVehicle(int s, int i) {
     if (v->flash > 3)
         sprite.XA += (sprite.CTRL & 0x10) ? 1 : -1;
     slSetSprite(&sprite, depth * 65536);
-    if (v->flash && (race == 1 || (race == 0 && k == 2)))
+    if (v->flash && race == 0 && k == 0) {
+        Point from = {pos.u, pos.v + 2}, to = {v->aim.u, v->aim.v + 2};
+        beam(pos, v->aim, RGB(10, 29, 27), depth - 2, 1);
+        beam(from, to, RGB(31, 21, 9), depth - 3, 1);
+    } else if (v->flash && (race == 1 || (race == 0 && k == 2)))
         beam(pos, v->aim, accent[race], depth - 2, k == 2 ? 2 : 1);
 }
 static void structures(int s) {
@@ -164,14 +229,14 @@ static void structures(int s) {
         }
     }
 }
-static void road(int u, int loc) {
-    Point a = project(u, 0, 0), b = project(u + 40, 0, 0), c = project(u + 40, WIDTH, 0),
-          d = project(u, WIDTH, 0);
+static void road(int u, int v, int width, int texture, int depth) {
+    Point a = project(u, v, 0), b = project(u + 40, v, 0);
+    Point c = project(u + 40, v + width, 0), d = project(u, v + width, 0);
     SPRITE sprite = {0};
     sprite.CTRL = 2;
     sprite.PMOD = 0xe8;
     sprite.SIZE = (4 << 8) | 64;
-    sprite.SRCA = (ROAD_ART + loc * 32 * 64 * 2) / 8;
+    sprite.SRCA = (ROAD_ART + texture * 32 * 64 * 2) / 8;
     sprite.XA = a.u - 160;
     sprite.YA = a.v - 112;
     sprite.XB = b.u - 160;
@@ -180,16 +245,117 @@ static void road(int u, int loc) {
     sprite.YC = c.v - 112;
     sprite.XD = d.u - 160;
     sprite.YD = d.v - 112;
-    slSetSprite(&sprite, 490 * 65536);
+    slSetSprite(&sprite, depth * 65536);
+}
+
+static void terrainDetail(int u, int loc) {
+    static const Uint16 marking[] = {RGB(29, 19, 10), RGB(25, 24, 12), RGB(14, 28, 22)};
+    if (u >= 200 && u < 400) {
+        int v = loc == 0 ? 0 : loc == 1 ? 28 : 48;
+        int width = loc == 0 ? 32 : loc == 1 ? 24 : 32;
+        road(u, v, width, loc + 3, 486);
+        if (loc == 1) {
+            tile(u, v + 4, 40, 1, 1, marking[loc], 483);
+            tile(u, v + width - 5, 40, 1, 1, marking[loc], 483);
+        } else {
+            for (int n = 0; n < 2; n++)
+                tile(u + 5 + n * 19, loc == 0 ? v + width - 2 : v + 2,
+                     10, 1, 1, marking[loc], 483);
+        }
+    }
+}
+
+/* Shared staggered edges keep adjacent basin patches watertight. */
+static int basinEdge(int u, int band, int side) {
+    static const int edges[2][4] = {{0, 12, 28, 48}, {0, 18, 43, 72}};
+    int jitter = band ? ((u / 40 * 11 + band * 7) % 19) - 9 : 0;
+    return side ? WIDTH + edges[side][band] + jitter : -edges[side][band] - jitter;
+}
+
+static void basinPatch(int u, int band, int side, int loc) {
+    static const int heights[2][4] = {{-4, -2, 1, -5}, {-4, -6, -11, -18}};
+    const int *z = heights[side];
+    int a = basinEdge(u, band, side), b = basinEdge(u + 40, band, side);
+    int c = basinEdge(u + 40, band + 1, side), d = basinEdge(u, band + 1, side);
+    Point p = project(u, a, z[band]), q = project(u + 40, b, z[band]);
+    Point r = project(u + 40, c, z[band + 1]), s = project(u, d, z[band + 1]);
+    /* Each pair spans a complete 40-unit panel. Allow room for its cliff face. */
+    if ((p.u < 0 && q.u < 0 && r.u < 0 && s.u < 0) ||
+        (p.u > 319 && q.u > 319 && r.u > 319 && s.u > 319) ||
+        (p.v < 5 && q.v < 5 && r.v < 5 && s.v < 5) ||
+        (p.v > 224 && q.v > 224 && r.v > 224 && s.v > 224)) return;
+    SPRITE sprite = {0};
+    sprite.CTRL = 2;
+    sprite.PMOD = 0xe8;
+    sprite.SIZE = (4 << 8) | 64;
+    sprite.SRCA = (ROAD_ART + loc * 32 * 64 * 2) / 8;
+    sprite.XA = p.u - 160; sprite.YA = p.v - 112;
+    sprite.XB = q.u - 160; sprite.YB = q.v - 112;
+    sprite.XC = r.u - 160; sprite.YC = r.v - 112;
+    sprite.XD = s.u - 160; sprite.YD = s.v - 112;
+    slSetSprite(&sprite, (510 + band) * 65536);
+    if (side && band == 2)
+        quad(s, r, project(u + 40, c, z[3] - 16),
+             project(u, d, z[3] - 16), shade[loc], 515);
+}
+
+static void basinProp(int u, int side, int loc) {
+    int seed = u / 40;
+    /* The near shore stays far enough from the lane that even the tallest
+       sprite cannot project over it; the far shore can sit closer. */
+    int v = side ? WIDTH + 62 + (seed * 5 % 12) : -23 - (seed * 7 % 17);
+    Point pos = {u + 18, v}, p = project(pos.u, pos.v, side ? -15 : -1);
+    int frame = loc * 2 + ((seed / 3 + side) & 1);
+    int addr = frame < 3 ? PROP_A + frame * PROP_BYTES : PROP_B + (frame - 3) * PROP_BYTES;
+    int w = 30 + (seed % 3) * 5, h = w * 56 / 48;
+    if (p.u + w / 2 < 0 || p.u - w / 2 > 319 || p.v < 25 || p.v - h > 224) return;
+    SPRITE sprite = {0};
+    sprite.CTRL = 2;
+    sprite.PMOD = 0x88;
+    sprite.COLR = addr / 8;
+    sprite.SRCA = (addr + 32) / 8;
+    sprite.SIZE = (6 << 8) | 56;
+    sprite.XA = p.u - 160 - w / 2; sprite.YA = p.v - 112 - h;
+    sprite.XB = sprite.XA + w; sprite.YB = sprite.YA;
+    sprite.XC = sprite.XB; sprite.YC = sprite.YA + h;
+    sprite.XD = sprite.XA; sprite.YD = sprite.YC;
+    slSetSprite(&sprite, depthAt(pos) * 65536);
+}
+
+static void relay(void) {
+    Point p = relaySite(game.locale);
+    if (!visible(p)) return;
+    int u=p.u, v=p.v, depth=depthAt(p);
+    int ink=game.relayOwner==0 ? RGB(5,31,24) : game.relayOwner==1 ? RGB(31,10,8) : RGB(31,23,10);
+    /* Ground transponder: keep the moving beacon above the mast but below
+       nearby units in the depth sort. Four corner markers frame its radius. */
+    for (int i=-1;i<=1;i+=2) for (int j=-1;j<=1;j+=2) {
+        tile(u+i*16-2,v+j*16,5,1,1,ink,478);
+        tile(u+i*16,v+j*16-2,1,5,1,ink,478);
+    }
+    slab(u-4,v-4,8,8,3,0,RGB(17,20,19),RGB(7,8,10),RGB(9,11,13),depth);
+    slab(u-1,v-1,2,2,13,2,ink,RGB(9,13,15),RGB(13,16,17),depth-2);
+    int z=17+((game.tick>>3)&1);
+    Point a=project(u,v,z+4), b=project(u+3,v,z), c=project(u,v,z-3), d=project(u-3,v,z);
+    quad(a,b,c,d,ink,depth-6);
 }
 void arena(int column, int row, int planning) {
-    int loc = game.race[1];
+    int loc = game.locale;
+    slScrPosNbg1((camera / 96) * 65536, 0);
+    for (int u = 0; u < LENGTH; u += 40)
+        for (int side = 0; side < 2; side++) {
+            if (absval(u + 20 - camera) > 315) continue;
+            for (int band = 0; band < 3; band++) basinPatch(u, band, side, loc);
+            if ((u / 40 + side) % 2 == 0) basinProp(u, side, loc);
+        }
     for (int u = 0; u < LENGTH; u += 40) {
         if (absval(u + 20 - camera) > 226)
             continue;
         slab(u, 0, 40, WIDTH, 5, -5, ground[loc], shade[loc], shade[loc], 494);
-        road(u, loc);
+        road(u, 0, WIDTH, loc, 490);
+        terrainDetail(u, loc);
     }
+    relay();
     if (planning && camera < 290) {
         for (int c = 0; c < COLUMNS; c++)
             for (int r = 0; r < ROWS; r++) {

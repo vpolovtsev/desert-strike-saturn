@@ -1,0 +1,6 @@
+[
+  {"wait_ms":14000,"key":"START"}, {"key":"C"}, {"wait_ms":350,"capture":"01-dense-approach"},
+  {"wait_ms":1000,"capture":"02-dense-engagement"}, {"wait_ms":900,"capture":"03-dense-salvo"},
+  {"key":"R","hold_ms":650,"capture":"04-base-pan"},
+  {"key":"Y","capture":"05-pause"}
+]

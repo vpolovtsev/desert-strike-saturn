@@ -1,0 +1,11 @@
+[
+  {"wait_ms":14000,"key":"START"}, {"key":"RIGHT","capture":"01-court-fleet"},
+  {"key":"RIGHT","capture":"02-choir-fleet"}, {"key":"START"}, {"key":"A"},
+  {"wait_ms":3300,"capture":"03-choir-transmission"}, {"key":"B"}, {"key":"B"},
+  {"key":"DOWN"}, {"key":"R","capture":"04-skirmish-vault"}, {"key":"START"},
+  {"key":"DOWN"}, {"key":"C"}, {"key":"RIGHT"}, {"key":"DOWN","capture":"05-licensed-kit"},
+  {"key":"X","capture":"06-refit"}, {"key":"B","capture":"07-return-no-equip"},
+  {"key":"C"}, {"key":"RIGHT"}, {"key":"DOWN"}, {"key":"A","capture":"08-kit-equipped"},
+  {"key":"RIGHT"}, {"key":"A"}, {"key":"START"}, {"wait_ms":4800,"capture":"09-vault-fight"},
+  {"key":"Y"}, {"key":"UP"}, {"key":"A"}, {"key":"LEFT","capture":"10-court-hangar"}
+]

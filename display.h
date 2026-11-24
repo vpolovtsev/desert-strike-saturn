@@ -4,6 +4,7 @@
 #include "battle.h"
 extern int camera;
 void art(int id);
+void present(void);
 void paintUnits(void);
 void arena(int column, int row, int planning);
 void panel(int x, int y, int w, int h, int accent);
@@ -15,6 +16,7 @@ extern const Uint16 accent[3];
 Point project(int u, int v, int z);
 int depthAt(Point p);
 void portrait(int race, int kind);
+void armoryCard(int race, int kind, int variant);
 void radar(void);
 void effectsInit(void);
 void effectsBefore(void);

@@ -1,5 +1,84 @@
 #include <sgl.h>
 #include "build/cdc.h"
+#include "sound.h"
+
+/*
+ * Original synthesized 16-bit mono one-shots, 11025 Hz. The 68k's idle
+ * vector/loop occupies SoundRAM+0..9; samples occupy +0x10000..+0x17fff,
+ * away from both that placeholder and the +0x78000 PCM streaming area.
+ * Slots 0..3 are reserved for effects; 16/17 remain the CDDA inputs.
+ */
+enum { FX_COUNT = 8, FX_SAMPLES = 2048, FX_VOICES = 4,
+       FX_BASE = 0x10000, FX_STRIDE = 0x1000, FX_BUSY_FRAMES = 16 };
+static unsigned char fxBusy[FX_VOICES];
+static int fxReady;
+
+static void makeFx(void) {
+    volatile Sint16 *ram = (volatile Sint16 *)(SoundRAM + FX_BASE);
+    static const unsigned short step[FX_COUNT] =
+        { 4200, 3000, 1500, 2400, 1200, 2200, 2800, 800 };
+    unsigned int noise = 0x7654321u;
+    for (int cue = 0; cue < FX_COUNT; cue++) {
+        unsigned int phase = 0;
+        for (int i = 0; i < FX_SAMPLES; i++) {
+            unsigned int p;
+            int tone, sample, gain;
+            phase = (phase + step[cue] +
+                     (cue == SFX_JUMP ? (unsigned int)(i >> 1) : 0)) & 65535u;
+            p = phase >> 8;
+            tone = p < 128 ? (int)p * 2 - 128 : 383 - (int)p * 2;
+            noise ^= noise << 13;
+            noise ^= noise >> 17;
+            noise ^= noise << 5;
+            switch (cue) {
+            case SFX_NAV:     sample = tone; break;
+            case SFX_CONFIRM: sample = (tone + (p < 128 ? 90 : -90)) / 2; break;
+            case SFX_JUMP:    sample = tone; break;
+            case SFX_BUY:     sample = (tone + ((int)((phase * 2u & 65535u) >> 8) - 128)) / 2; break;
+            case SFX_UNION:   sample = (tone + ((int)(noise >> 24) - 128)) / 2; break;
+            case SFX_COURT:   sample = (p < 128 ? 100 : -100); break;
+            case SFX_CHOIR:   sample = (tone + ((int)((phase * 3u & 65535u) >> 8) - 128)) / 2; break;
+            default:          sample = ((int)(noise >> 24) - 128 + tone / 2) * 2 / 3; break;
+            }
+            /* Eight-sample attack and a 512-sample fade to exact zero. */
+            gain = i < 8 ? i * 8 : 64;
+            if ((FX_SAMPLES - 1 - i) / 8 < gain)
+                gain = (FX_SAMPLES - 1 - i) / 8;
+            ram[cue * FX_SAMPLES + i] = (Sint16)(sample * gain);
+        }
+    }
+}
+
+void playFx(int cue) {
+    volatile Uint16 *scsp = (volatile Uint16 *)0x25b00000;
+    volatile Uint16 *slot;
+    unsigned int address;
+    int voice;
+    if (!fxReady || (unsigned int)cue >= FX_COUNT)
+        return;
+    for (voice = 0; voice < FX_VOICES; voice++)
+        if (!fxBusy[voice])
+            break;
+    if (voice == FX_VOICES)
+        return;
+    fxBusy[voice] = FX_BUSY_FRAMES;
+    slot = scsp + voice * 16;
+    address = FX_BASE + (unsigned int)cue * FX_STRIDE;
+    slot[0] = (Uint16)(address >> 16);
+    slot[1] = (Uint16)address;
+    slot[2] = 0;
+    slot[3] = FX_SAMPLES - 1;
+    slot[4] = 0x001f; /* instant attack, no decay */
+    slot[5] = 0x3c1f; /* no key scaling, fast release */
+    slot[6] = 0x0010; /* -6 dB total level */
+    slot[7] = 0;
+    slot[8] = 0x7000; /* octave -2: 11025 Hz */
+    slot[9] = 0;
+    slot[10] = 0;
+    slot[11] = 6 << 13; /* centered direct output, -6 dB */
+    slot[0] = (Uint16)(0x1800 | (address >> 16)); /* key on + execute */
+}
+
 
 /* The score is mixed on disc. Saturn's external audio inputs feed the stereo mixer. */
 static int requested = -1, playing = -1, retry;
@@ -12,6 +91,10 @@ void musicInit(void) {
     ram[2] = 0;
     ram[3] = 8;
     ram[4] = 0x60fe;
+    makeFx();
+    for (int i = 0; i < FX_VOICES; i++)
+        fxBusy[i] = 0;
+    fxReady = 1;
     for (int i = 0; i < 32; i++) {
         scsp[i * 16] = 0;
         scsp[i * 16 + 11] = 0;
@@ -27,6 +110,12 @@ void musicPlay(int id) {
     retry = 0;
 }
 void musicTick(void) {
+    /* End-of-sample mutes PCM, but doesn't send the slot's key-off event.
+       Release it before reuse or subsequent KEYONEX strobes can stay silent. */
+    volatile Uint16 *scsp = (volatile Uint16 *)0x25b00000;
+    for (int i = 0; i < FX_VOICES; i++)
+        if (fxBusy[i] && !--fxBusy[i])
+            scsp[i * 16] = 0x1000;
     if (requested < 0 || playing == requested)
         return;
     if (retry) {

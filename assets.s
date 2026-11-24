@@ -20,3 +20,15 @@ _buildings:
     .global _roads
 _roads:
     .incbin "assets/ground.spr"
+    .align 2
+    .global _sectorPlate
+_sectorPlate:
+    .incbin "assets/sector.rle"
+    .align 2
+    .global _meridianTurns
+_meridianTurns:
+    .incbin "assets/union-turns.bin"
+    .align 2
+    .global _biomeProps
+_biomeProps:
+    .incbin "assets/biome-props.bin"

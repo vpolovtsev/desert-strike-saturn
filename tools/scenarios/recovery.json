@@ -1,0 +1,6 @@
+[
+  {"wait_ms":14000,"capture":"01-title"},
+  {"key":"START","capture":"02-pilot-state"},
+  {"key":"START","capture":"03-route-state"},
+  {"key":"B"}, {"key":"C"}, {"wait_ms":600,"capture":"04-restored-checkpoint"}
+]

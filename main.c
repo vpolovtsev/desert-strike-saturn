@@ -1,12 +1,19 @@
 #include "display.h"
+#include "sector.h"
+#include "sound.h"
 void musicInit(void), musicPlay(int), musicTick(void);
 char *saveMatch(void);
 int loadMatch(void);
+char *saveLog(void);
+void loadLog(void);
 
-enum Screen { TITLE, CHART, FIELD, COMMAND, WORKS, RESULT };
+enum Screen { TITLE, FLEET, CHART, FLIGHT, BRIEF, FIELD, LOADOUT, COMMAND, WORKS, RESULT };
 static enum Screen screen;
-static int race, locale, choice, chartRow, column, row, kind, destination, shoulderFrames;
-static char *message = "";
+static int race, locale, choice, skirmish, column, row, kind, destination, shoulderFrames;
+static int node, dock, travel, variant, moving = -1, dirtyLog;
+static int manual;
+static int previousKind, previousVariant;
+static const char *message = "";
 static unsigned frame;
 static int follow;
 
@@ -18,10 +25,14 @@ static void change(enum Screen next) {
 }
 static void enterField(void) {
     race = game.race[0];
-    locale = game.race[1];
+    locale = game.locale;
+    skirmish = game.mission < 0;
+    if (!skirmish) dock = node = game.mission;
     column = 1;
     row = 2;
     kind = 0;
+    moving = -1;
+    variant = 0;
     camera = destination = game.fighting ? LENGTH / 2 : 85;
     follow = game.fighting;
     paintUnits();
@@ -36,7 +47,7 @@ static void restore(void) {
     } else
         message = "No readable checkpoint";
 }
-static void textRow(int x, int y, char *value, int width) {
+static void textRow(int x, int y, const char *value, int width) {
     char str[41];
     int i = 0;
     while (i < width && value[i]) {
@@ -86,27 +97,85 @@ static void cameraInput(Uint16 down, Uint16 press) {
         d = -8;
     camera += d;
 }
+static void fleet(void) {
+    change(FLEET);
+    art(4);
+    musicPlay(0);
+}
+static void chart(int selectNext) {
+    change(CHART);
+    art(4);
+    musicPlay(0);
+    if (selectNext) {
+        node = dock < PORTS ? dock : 0;
+        for (int i = 0; i < PORTS; i++)
+            if (!(logbook.cleared[race] & (1 << i)) && portOpen(race, i)) { node = i; break; }
+    }
+}
+static void writeLog(void) {
+    char *err = saveLog();
+    dirtyLog = err != 0;
+    message = err ? err : "Pilot log saved";
+}
+static void toggleGuide(void) {
+    logbook.quiet ^= 1 << race;
+    writeLog();
+    if (!dirtyLog) message = ""; /* Show the new channel state, not a generic save toast. */
+}
+static void briefing(void) {
+    dock = node;
+    manual = 0;
+    change(BRIEF);
+    art(1 + theaterFor(race,node));
+}
+static void selectKind(int delta) {
+    kind = (kind + delta + game.kinds) % game.kinds;
+    variant = 0;
+    message = units[race][kind].ability;
+}
 static void control(Uint16 down, Uint16 press) {
+    if ((press & (PER_DGT_KL|PER_DGT_KR|PER_DGT_KU|PER_DGT_KD)) &&
+        (screen != FIELD || !game.fighting)) playFx(SFX_NAV);
+    if (press & PER_DGT_ST) playFx(SFX_CONFIRM);
     if (screen == TITLE) {
-        if (press & PER_DGT_ST) {
-            change(CHART);
-            art(1 + locale);
+        if (press & PER_DGT_ST) fleet();
+    } else if (screen == FLEET) {
+        if (press & (PER_DGT_KU | PER_DGT_KD)) skirmish = !skirmish;
+        if (press & (PER_DGT_KL | PER_DGT_KR)) {
+            race = (race + ((press & PER_DGT_KR) ? 1 : 2)) % 3;
+            clearText();
+            message = "";
+        }
+        if (skirmish && (press & (PER_DGT_TL | PER_DGT_TR)))
+            locale = (locale + ((press & PER_DGT_TR) ? 1 : 2)) % 3;
+        if (press & PER_DGT_TC) restore();
+        else if (press & PER_DGT_TX) toggleGuide();
+        else if (press & (PER_DGT_TA | PER_DGT_ST)) {
+            if (skirmish) { newMatch(race, locale); enterField(); }
+            else { dock = logbook.lastPort[race]; chart(1); }
         }
     } else if (screen == CHART) {
-        if (press & (PER_DGT_KU | PER_DGT_KD))
-            chartRow = 1 - chartRow;
-        int delta = (press & PER_DGT_KR) ? 1 : (press & PER_DGT_KL) ? 2 : 0;
-        if (chartRow)
-            race = (race + delta) % 3;
-        else if (delta) {
-            locale = (locale + delta) % 3;
-            art(1 + locale);
-            clearText();
+        if (press & PER_DGT_KR) node = (node + 1) % PORTS;
+        if (press & PER_DGT_KL) node = (node + PORTS - 1) % PORTS;
+        if (press & (PER_DGT_KD | PER_DGT_KU))
+            node = node >= STORY_COUNT ? node - STORY_COUNT : node == 0 ? 3 : 4;
+        if (press) message = "";
+        if (press & PER_DGT_TB) fleet();
+        else if (press & PER_DGT_TX) toggleGuide();
+        else if (press & (PER_DGT_TA | PER_DGT_ST)) {
+            if (!portOpen(race, node)) message = "Signal locked / finish prior chapter";
+            else if (dock == node) briefing();
+            else { travel = 0; playFx(SFX_JUMP); change(FLIGHT); }
         }
-        if (press & PER_DGT_TC)
-            restore();
-        else if (press & PER_DGT_ST) {
-            newMatch(race, locale);
+    } else if (screen == FLIGHT) {
+        if (++travel >= FLIGHT_FRAMES || (press & PER_DGT_ST)) briefing();
+    } else if (screen == BRIEF) {
+        if (press & PER_DGT_TB) chart(0);
+        else if (press & PER_DGT_TX) { toggleGuide(); manual = 0; clearText(); }
+        else if (guidance(race) && (press & PER_DGT_TC)) { manual = !manual; clearText(); }
+        else if (press & (PER_DGT_TA | PER_DGT_ST)) {
+            operation(race, theaterFor(race,node), defenderFor(race,node), node,
+                      rosterKinds(race), rosterKits(race));
             enterField();
         }
     } else if (screen == FIELD) {
@@ -120,9 +189,14 @@ static void control(Uint16 down, Uint16 press) {
             battle();
             effectsAfter();
             if (!game.fighting) {
-                if (game.base[0] <= 0 || game.base[1] <= 0) {
+                int result = outcome();
+                if (result) {
                     change(RESULT);
-                    musicPlay(game.base[0] > 0 ? 4 : 5);
+                    musicPlay(result == 1 ? 4 : 5);
+                    if (!skirmish && result == 1) {
+                        logVictory(race, node);
+                        writeLog();
+                    }
                 } else {
                     clearText();
                     destination = 85;
@@ -130,6 +204,12 @@ static void control(Uint16 down, Uint16 press) {
                 }
             }
         } else {
+            if (press & PER_DGT_TC) {
+                previousKind = kind;
+                previousVariant = variant;
+                change(LOADOUT);
+                return;
+            }
             if (press & PER_DGT_TX) {
                 change(WORKS);
                 return;
@@ -144,21 +224,50 @@ static void control(Uint16 down, Uint16 press) {
                 row++;
             if (press & (PER_DGT_KL | PER_DGT_KR | PER_DGT_KU | PER_DGT_KD))
                 destination = 85;
-            if (press & PER_DGT_TB) {
-                kind = (kind + 1) % 3;
-                message = units[race][kind].ability;
-            }
-            if (press & PER_DGT_TA) {
+            if (press & PER_DGT_TB) selectKind(1);
+            if (press & PER_DGT_TZ) {
+                if (moving >= 0) {
+                    message = relocate(0, moving % COLUMNS, moving / COLUMNS, column, row);
+                    moving = -1;
+                } else if (occupied(0,column,row)) {
+                    moving = row*COLUMNS + column;
+                    message = "Unit held / D-pad then Z to swap";
+                } else message = "Select an occupied cell to move";
+            } else if (press & PER_DGT_TA) {
                 destination = 85;
-                message = buy(0, column, row, kind);
+                moving = -1;
+                int before = game.credits[0];
+                message = recruit(0, column, row, kind, variant);
+                if (game.credits[0] < before) playFx(SFX_BUY);
             }
             if (press & PER_DGT_ST) {
+                moving = -1;
                 clearText();
                 follow = 1;
                 game.fighting = 1;
                 destination = LENGTH / 2;
                 message = "";
             }
+        }
+    } else if (screen == LOADOUT) {
+        if (press & PER_DGT_KL) selectKind(-1);
+        if (press & PER_DGT_KR) selectKind(1);
+        if (press & (PER_DGT_KU | PER_DGT_KD)) {
+            if (game.kits & (1 << kind)) { variant = !variant; message = ""; }
+            else message = "Contract required for this kit";
+        }
+        if (press & PER_DGT_TX) {
+            int before = game.credits[0];
+            message = refit(0,column,row,kind,variant);
+            if (game.credits[0] < before) playFx(SFX_BUY);
+        }
+        if (press & (PER_DGT_TA | PER_DGT_TB | PER_DGT_TC)) {
+            if (!(press & PER_DGT_TA)) {
+                kind = previousKind;
+                variant = previousVariant;
+            }
+            change(FIELD);
+            message = variant ? kitInfo[race][kind] : units[race][kind].ability;
         }
     } else if (screen == WORKS || screen == COMMAND) {
         int n = screen == WORKS ? 3 : 4;
@@ -180,15 +289,14 @@ static void control(Uint16 down, Uint16 press) {
             else if (choice == 2)
                 restore();
             else {
-                change(CHART);
-                art(1 + locale);
-                musicPlay(0);
+                if (skirmish) fleet(); else chart(0);
             }
         }
-    } else if (screen == RESULT && (press & PER_DGT_ST)) {
-        change(CHART);
-        art(1 + locale);
-        musicPlay(0);
+    } else if (screen == RESULT) {
+        if (dirtyLog && (press & PER_DGT_TA)) writeLog();
+        if (press & PER_DGT_ST) {
+            if (skirmish) fleet(); else chart(outcome() == 1);
+        }
     }
 }
 static void hud(void) {
@@ -207,12 +315,15 @@ static void hud(void) {
     panel(0, 164, 320, 60, col);
     portrait(race, kind);
     radar();
-    textRow(6, 21, game.fighting ? "FIELD TELEMETRY" : units[race][kind].name, 24);
+    textRow(6, 21, game.fighting ? "FIELD TELEMETRY" :
+            variant ? kitName[race][kind] : units[race][kind].name, 24);
     if (game.fighting) {
-        textRow(6, 23, locales[locale], 24);
+        textRow(6, 23, game.relayOwner==0 ? "RELAY / ALLY +2" :
+                game.relayOwner==1 ? "RELAY / FOE +2" : game.relayCharge ? "RELAY / LINKING" :
+                skirmish && game.wave>=12 ? "OVERTIME / CORE DRAIN" : "RELAY / UNCLAIMED",24);
     } else {
         lineText(6, 23, "COST");
-        number(10, 23, units[race][kind].cost);
+        number(10, 23, unitCost(race,kind,variant));
         lineText(15, 23, "INCOME");
         number(21, 23, 6 + 2 * game.income[0]);
     }
@@ -225,33 +336,94 @@ static void hud(void) {
         number(32, 25, game.noticeValue);
     } else
         textRow(1, 25,
-                game.fighting ? "L/R SCAN    START/Y PAUSE"
+                game.fighting ? (skirmish ? "L/R scan    Start/Y pause" : objective[node])
                 : *message    ? message
-                              : "D-PAD PLACE   B TYPE   A RECRUIT",
+                              : "D-pad place   C loadout   Z move/swap",
                 38);
     commandKeys(game.fighting);
 }
 static void draw(void) {
     if (screen == TITLE) {
-        panel(100, 191, 120, 18, accent[0]);
-        lineText(14, 25, (frame / 45) % 2 ? "           " : "PRESS START");
-    } else if (screen == CHART) {
-        panel(9, 8, 220, 23, accent[locale]);
-        lineText(2, 2, "FRONTIER / OPERATION CHART");
-        panel(8, 103, 304, 113, accent[locale]);
-        textRow(2, 14, chartRow ? "  THEATER" : "> THEATER", 12);
-        textRow(16, 14, locales[locale], 20);
-        lineText(4, 16, "Defender");
-        textRow(16, 16, factions[locale], 19);
-        textRow(2, 18, chartRow ? "> COMMAND" : "  COMMAND", 12);
-        textRow(16, 18, factions[race], 19);
-        textRow(2, 20,
-                race == 0   ? "Riders, haulers and rail rifles"
-                : race == 1 ? "Shielded elites and arc weapons"
-                            : "Cheap broods and corrosive swarms",
-                35);
-        textRow(2, 23, *message ? message : "D-pad select    C load checkpoint", 35);
-        lineText(2, 25, "START  /  ENTER THEATER");
+        panel(94, 197, 132, 20, accent[0]);
+        lineText(14, 25, "PRESS START");
+    } else if (screen == FLEET) {
+        int col = accent[race];
+        fleetShip(race,frame);
+        panel(8,6,304,22,col);
+        lineText(2,1,"SIGNAL RUN / FLEET REGISTRY");
+        panel(8,134,304,84,col);
+        textRow(2,17,skirmish ? "FREE SKIRMISH" : campaignName[race],23);
+        textRow(26,17,skirmish ? "L/R WORLD" : "CAMPAIGN",11);
+        textRow(2,19,factions[race],17);
+        textRow(19,19,skirmish ? locales[locale] : fleetName[race],19);
+        textRow(2,21,"Left/right fleet   Up/down mode",35);
+        textRow(2,23,*message ? message : guidance(race) ?
+                "X guidance on     C load checkpoint" : "X guidance off    C load checkpoint",36);
+        textRow(2,25,skirmish ? "Start deploy / shoulders theater" : "Start / open navigation chart",36);
+    } else if (screen == CHART || screen == FLIGHT) {
+        int flying = screen == FLIGHT;
+        plotRoute(race,dock,node,flying ? travel : -1,frame);
+        panel(8,6,304,21,accent[race]);
+        textRow(2,1,campaignName[race],24);
+        lineText(27,1,flying ? "IN TRANSIT" : "STAR CHART");
+        panel(8,150,304,68,accent[race]);
+        textRow(2,19,dispatches[race][node].call,21);
+        textRow(23,19,logbook.cleared[race] & (1<<node) ? "CLEARED" :
+                !portOpen(race,node) ? "LOCKED" : node<3 ? "STORY" : "CONTRACT",14);
+        textRow(2,21,flying ? fleetName[race] : objective[node],35);
+        textRow(2,23,*message ? message : flying ? "Engines lit / vector confirmed" : reward[node],36);
+        textRow(2,25,flying ? "Start / skip approach" : "D-pad scan   A fly   B fleet",35);
+    } else if (screen == BRIEF) {
+        int t=theaterFor(race,node);
+        if (manual) {
+            panel(4,10,312,203,accent[race]);
+            lineText(1,2,"FIELD MANUAL / SIGNAL CHANNEL");
+            lineText(1,5,"D-pad picks a cell. A hires a unit.");
+            lineText(1,7,"B changes chassis. Z moves or swaps.");
+            lineText(1,9,"Start sends the formation to battle.");
+            lineText(1,12,"Units redeploy free after each wave.");
+            lineText(1,14,"X buys defenses or permanent income.");
+            lineText(1,16,"C opens the armory for kits and refit.");
+            lineText(1,19,"Hold the midfield relay alone for +2.");
+            lineText(1,21,terrainNote[t]);
+            lineText(1,24,"C briefing     A deploy     X mute");
+        } else {
+            panel(8,6,304,32,accent[race]);
+            lineText(2,1,dispatches[race][node].call);
+            lineText(2,3,locales[t]);
+            panel(4,94,312,124,accent[race]);
+            lineText(1,12,objective[node]);
+            lineText(1,14,terrainNote[t]);
+            lineText(1,16,captain[race]);
+            lineText(1,18,dispatches[race][node].dispatch);
+            textRow(1,20,guidance(race) ? dispatches[race][node].reply : " ",38);
+            textRow(1,23,*message ? message : guidance(race) ?
+                    "X mute guidance     C field manual" : "X enable guidance",38);
+            lineText(1,25,"A deploy       B return to orbit");
+        }
+    } else if (screen == LOADOUT) {
+        static const char *counters[3][3] = {
+            {"Burst downs light scouts and broods", "Plate blunts repeated light volleys", "Range punishes slow siege lines"},
+            {"Shield absorbs the opening barrage", "Arcs punish a packed formation", "Charged volleys crack plated units"},
+            {"Two bodies overwhelm single shots", "Recovery outlasts light skirmishers", "Splash trades up against a cluster"}};
+        panel(5,3,310,31,accent[race]);
+        textRow(1,1,units[race][kind].name,20);
+        textRow(21,1,variant ? kitName[race][kind] : "STANDARD PATTERN",17);
+        lineText(1,3,"ARMORY  /  HIRE");
+        number(16,3,unitCost(race,kind,variant));
+        lineText(22,3,"TREASURY");
+        number(33,3,game.credits[0]);
+        panel(5,36,115,87,accent[race]);
+        panel(124,36,191,87,accent[race]);
+        armoryCard(race,kind,variant);
+        panel(5,125,310,94,accent[race]);
+        textRow(1,16,variant ? kitInfo[race][kind] : units[race][kind].ability,38);
+        textRow(1,18,counters[race][kind],38);
+        textRow(1,20,*message ? message : "Refit: price difference +2 / min 2",38);
+        textRow(1,22,(game.kits & (1<<kind)) ? "Up/down kit     Left/right chassis" :
+                kind==2 ? "Locked kit / clear second contract" : "Locked kit / clear first contract",38);
+        lineText(1,24,"X refit cell   A equip   B return");
+        lineText(1,26,"Left/right / browse licensed frames");
     } else if (screen == FIELD) {
         arena(column, row, !game.fighting);
         effectsDraw();
@@ -259,19 +431,22 @@ static void draw(void) {
     } else if (screen == RESULT) {
         arena(column, row, 0);
         effectsDraw();
-        panel(24, 67, 272, 85, accent[race]);
-        lineText(5, 10,
-                 game.base[0] <= 0
-                     ? (game.base[1] <= 0 ? "MUTUAL DESTRUCTION" : "COMMAND CORE LOST")
-                     : "ENEMY CORE DESTROYED");
-        lineText(5, 13, game.base[0] > 0 ? "VICTORY" : game.base[1] <= 0 ? "DRAW" : "DEFEAT");
-        lineText(5, 17, "START / OPERATION CHART");
+        int win = outcome() == 1;
+        panel(4,56,312,116,accent[race]);
+        lineText(1,8,win ? "OPERATION COMPLETE" : outcome()==2 ? "MUTUAL DESTRUCTION" : "OPERATION LOST");
+        textRow(1,11,skirmish ? locales[locale] : dispatches[race][node].call,38);
+        textRow(1,13,win && !skirmish ? dispatches[race][node].debrief :
+                outcome()==2 ? "Neither side controls the field." :
+                win ? "Enemy command core destroyed." : "Regroup and revise your formation.",38);
+        textRow(1,15,win && !skirmish ? reward[node] : "",38);
+        textRow(1,17,*message ? message : "",38);
+        lineText(1,19,dirtyLog ? "A retry save    Start return" : "Start / return to orbit");
     } else {
         panel(14, 24, 292, 172, accent[race]);
         lineText(3, 4, screen == WORKS ? "BASE WORKS / PROCUREMENT" : "COMMAND / MATCH PAUSED");
         static char *works[] = {"Outer sentry", "Inner battery", "Requisition relay"};
         static char *commands[] = {"Resume operation", "Save checkpoint", "Load checkpoint",
-                                   "Operation chart"};
+                                   "Return to orbit"};
         for (int i = 0; i < (screen == WORKS ? 3 : 4); i++) {
             int y = 8 + 2 * i;
             lineText(3, y, choice == i ? ">" : " ");
@@ -287,16 +462,15 @@ static void draw(void) {
             }
         }
         if (screen == WORKS) {
-            textRow(3, 15, "", 33);
             lineText(3, 15, "REQ");
             number(7, 15, game.credits[0]);
             if (choice < 2) {
-                lineText(13, 15, "HP");
-                number(15, 15, game.fort[0][choice].hp);
-                lineText(21, 15, "BOUNTY");
+                textRow(13, 15, "HP", 3);
+                number(16, 15, game.fort[0][choice].hp);
+                textRow(20, 15, "BOUNTY", 8);
                 number(28, 15, 2 * (choice + 1) + 2 * game.fort[0][choice].level);
             } else {
-                textRow(13, 15, "PER WAVE", 12);
+                textRow(13, 15, "PER WAVE", 15);
                 number(28, 15, 6 + 2 * game.income[0]);
             }
         }
@@ -309,6 +483,7 @@ int main(void) {
     slInitSystem(TV_320x224, 0, 1);
     slBack1ColSet((void *)0x25e7fffe, RGB(2, 3, 5));
     musicInit();
+    loadLog();
     musicPlay(0);
     art(0);
     change(TITLE);
@@ -319,6 +494,6 @@ int main(void) {
         draw();
         musicTick();
         frame++;
-        slSynch();
+        present();
     }
 }

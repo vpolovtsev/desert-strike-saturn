@@ -1,4 +1,5 @@
 #include "display.h"
+#include "sound.h"
 #define LIMIT 90
 #define FX_BASE 0x68000
 enum { FLAME, DUST, PLASMA, SPORE, SPARK };
@@ -8,7 +9,7 @@ typedef struct {
 static Particle particles[LIMIT];
 static int nextSlot;
 static unsigned seed = 42;
-static short hp[2][MAX_UNITS], wall[2][2];
+static short hp[2][MAX_UNITS], wall[2][2], base[2];
 static Point previousPosition[2][MAX_UNITS];
 static int oldCount[2], oldWave;
 static int randomPart(int max) {
@@ -61,6 +62,7 @@ static void burst(Point p, int race, int large) {
 void effectsBefore(void) {
     oldWave = game.wave;
     for (int s = 0; s < 2; s++) {
+        base[s] = game.base[s];
         oldCount[s] = game.count[s];
         for (int i = 0; i < game.count[s]; i++) {
             hp[s][i] = game.field[s][i].hp;
@@ -71,6 +73,7 @@ void effectsBefore(void) {
     }
 }
 void effectsAfter(void) {
+    int shot[2] = {0,0}, breach = 0;
     for (int s = 0; s < 2; s++) {
         for (int i = 0; i < oldCount[s]; i++) {
             Vehicle *v = &game.field[s][i];
@@ -80,21 +83,38 @@ void effectsAfter(void) {
                 burst(previousPosition[s][i], game.race[s], 0);
             else if (v->flash == 6) {
                 Point p = v->position, aim = v->aim;
-                if (game.race[s] == 0)
-                    emit(p, 9, FLAME, 5, 7, 2, 1);
-                emit(aim, 6,
-                     game.race[s] == 2   ? SPORE
-                     : game.race[s] == 1 ? PLASMA
-                                         : SPARK,
-                     8, 3, 10, 1);
+                if (p.u >= camera-130 && p.u <= camera+130) shot[s] = 1;
+                if (game.race[s] == 0) {
+                    if (v->kind == 0) {
+                        emit(p, 8, PLASMA, 6, 5, 2, 1);
+                        emit(aim, 6, SPARK, 8, 3, 8, 2);
+                    } else if (v->kind == 1) {
+                        emit(p, 5, DUST, 14, 6, 13, 5);
+                        emit(aim, 5, SPARK, 10, 4, 11, 4);
+                    } else {
+                        emit(p, 10, PLASMA, 9, 10, 3, 1);
+                        emit(aim, 6, FLAME, 12, 6, 19, 2);
+                        emit(aim, 5, DUST, 18, 5, 16, 5);
+                    }
+                } else {
+                    emit(aim, 6, game.race[s] == 2 ? SPORE : PLASMA, 8, 3, 10, 1);
+                }
             }
         }
         for (int t = 0; t < 2; t++)
-            if (wall[s][t] > 0 && game.fort[s][t].hp <= 0)
+            if (wall[s][t] > 0 && game.fort[s][t].hp <= 0) {
                 burst(building(s, t), game.race[s], 1);
-        if (game.base[s] <= 0)
+                breach = 1;
+            }
+        if (base[s] > 0 && game.base[s] <= 0) {
             burst(building(s, 2), game.race[s], 1);
+            breach = 1;
+        }
     }
+    if (breach) playFx(SFX_BREACH);
+    else for (int s=0; s<2; s++)
+        if (shot[s] && (!s || !shot[0] || game.race[0] != game.race[1]))
+            playFx(SFX_UNION + game.race[s]);
 }
 void effectsDraw(void) {
     for (int i = 0; i < LIMIT; i++) {

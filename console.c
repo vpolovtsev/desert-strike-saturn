@@ -1,11 +1,12 @@
 #include "display.h"
 
-/* NBG0 is a transparent RGB bitmap above sprites. Remember the panels underneath
-   glyphs so editing a label only touches cells that actually changed. */
-static Uint16 surface[224][320];
+/* Reconstruct the static panel beneath a dirty character instead of keeping
+   a full-screen shadow bitmap in work RAM. */
+typedef struct { int x, y, w, h, color, cap; } Panel;
+static Panel drawn[16];
+static int panels, portraitKey = -1;
 static unsigned char letters[28][40];
 static volatile Uint16 *const hud = (volatile Uint16 *)VDP2_VRAM_B0;
-static int drawn[8], panels;
 extern const Uint16 unitFrames[];
 
 /* Original squared-off 5x7 cockpit lettering. Each row is a five-bit mask. */
@@ -27,17 +28,51 @@ static const unsigned char glyph[][7] = {
     {1, 2, 4, 8, 4, 2, 1},        {0, 4, 4, 31, 4, 4, 0},       {0, 0, 0, 31, 0, 0, 0},
     {0, 0, 4, 0, 4, 0, 0},        {0, 0, 0, 0, 0, 0, 4},        {0, 0, 0, 0, 0, 4, 8},
     {4, 4, 4, 4, 4, 0, 4},        {14, 17, 1, 2, 4, 0, 4}};
-static void pixel(int x, int y, Uint16 color) { hud[y * 512 + x] = color; }
+static void pixel(int x, int y, Uint16 color) {
+    if (x >= 0 && x < 320 && y >= 0 && y < 224)
+        hud[y * 512 + x] = color;
+}
 static void solid(int x, int y, int w, int h, Uint16 color, int keep) {
-    for (int j = y; j < y + h; j++)
-        for (int i = x; i < x + w; i++) {
-            pixel(i, j, color);
-            if (keep)
-                surface[j][i] = color;
+    (void)keep;
+    int x0 = x < 0 ? 0 : x, y0 = y < 0 ? 0 : y;
+    int x1 = x + w > 320 ? 320 : x + w;
+    int y1 = y + h > 224 ? 224 : y + h;
+    for (int j = y0; j < y1; j++)
+        for (int i = x0; i < x1; i++)
+            hud[j * 512 + i] = color;
+}
+static Uint16 background(int x, int y) {
+    Uint16 color = 0;
+    for (int i = 0; i < panels; i++) {
+        Panel *p = &drawn[i];
+        int dx = x - p->x, dy = y - p->y;
+        if (dx < 0 || dy < 0 || dx >= p->w || dy >= p->h)
+            continue;
+        if (p->cap) {
+            color = dy == 0 ? RGB(14, 17, 18)
+                    : dy == 13 ? RGB(1, 2, 3) : RGB(5, 8, 10);
+            continue;
         }
+        color = dy == 0 ? RGB(20, 23, 24)
+              : dy == 1 ? RGB(10, 13, 15)
+              : dy == p->h - 1 ? RGB(2, 3, 4)
+              : dy < 5 || dy >= p->h - 4 ? RGB(6, 9, 11)
+              : (dy & 3) == 0 ? RGB(3, 5, 7) : RGB(3, 4, 6);
+        if (dx < 2 && dy >= 2 && dy < p->h - 2)
+            color = p->color;
+        for (int n = 0; n < 4; n++)
+            if (dx >= p->w - 29 + n * 6 && dx < p->w - 26 + n * 6 &&
+                dy >= 1 && dy < 3)
+                color = p->color;
+        if (dx >= p->w - 3 && dx < p->w - 1 &&
+            dy >= p->h - 4 && dy < p->h - 2)
+            color = RGB(18, 20, 21);
+    }
+    return color;
 }
 void clearText(void) {
     panels = 0;
+    portraitKey = -1;
     slBitMapNbg0(COL_TYPE_32768, BM_512x256, (void *)VDP2_VRAM_B0);
     slPriorityNbg0(7);
     for (int y = 0; y < 28; y++)
@@ -46,12 +81,11 @@ void clearText(void) {
     solid(0, 0, 320, 224, 0, 1);
 }
 void panel(int x, int y, int w, int h, int color) {
-    int key = y * 320 + x;
     for (int i = 0; i < panels; i++)
-        if (drawn[i] == key)
+        if (!drawn[i].cap && drawn[i].x == x && drawn[i].y == y)
             return;
-    if (panels < 8)
-        drawn[panels++] = key;
+    if (panels < 16)
+        drawn[panels++] = (Panel){x, y, w, h, color, 0};
     for (int j = 0; j < h; j++) {
         int c = j == 0                ? RGB(20, 23, 24)
                 : j == 1              ? RGB(10, 13, 15)
@@ -79,11 +113,11 @@ static void letter(int col, int row, unsigned char ch) {
     for (int y = 0; y < 8; y++)
         for (int x = 0; x < 8; x++) {
             int px = col * 8 + x, py = row * 8 + y;
-            Uint16 ink = surface[py][px];
-            /* Slanted upper strokes and a cool-to-ivory bevel. */
-            int sx = x - 1 - (y < 3);
+            Uint16 ink = background(px, py);
+            /* Keep each five-pixel glyph upright inside its eight-pixel cell. */
+            int sx = x - 1;
             if (y < 7 && sx >= 0 && sx < 5 && (glyph[index][y] & (16 >> sx)))
-                ink = y < 2 ? RGB(31, 30, 24) : y < 5 ? RGB(27, 29, 27) : RGB(17, 22, 23);
+                ink = RGB(30, 31, 28);
             pixel(px, py, ink);
         }
 }
@@ -98,6 +132,10 @@ void meter(int x, int y, int w, int value, int max, int color) {
             pixel(x + i, y + j, i % 6 == 5 ? RGB(4, 6, 7) : i < filled ? color : RGB(9, 10, 12));
 }
 void portrait(int race, int kind) {
+    int key = race * 3 + kind;
+    if (portraitKey == key)
+        return;
+    portraitKey = key;
     const Uint16 *src = unitFrames + (race * 3 + kind) * 4 * 48 * 40;
     for (int y = 0; y < 32; y++)
         for (int x = 0; x < 39; x++) {
@@ -109,6 +147,33 @@ void portrait(int race, int kind) {
             pixel(5 + x, 169 + y, c);
         }
 }
+void armoryCard(int race, int kind, int variant) {
+    int key = 16 + (race*3 + kind)*2 + variant;
+    if (key == portraitKey) return;
+    portraitKey = key;
+    int ink = accent[race];
+    const Uint16 *src = unitFrames + ((race*3+kind)*4 + (variant ? 3 : 0))*48*40;
+    /* Copy each scanline twice: the magnified, native-pixel specimen is
+       drawn only when the selected loadout changes, not every video frame. */
+    for (int y=0;y<40;y++) {
+        volatile Uint16 *out = hud + (39+y*2)*512 + 16;
+        for (int x=0;x<48;x++) {
+            int c=*src++;
+            if (!c) c=(x%8==0 || y%8==0) ? RGB(6,11,13) : RGB(3,6,9);
+            out[0]=out[1]=out[512]=out[513]=c;
+            out += 2;
+        }
+    }
+    Ratings r=ratings(race,kind,variant);
+    int val[]={r.hull,r.shot,r.reach}, max[]={21,8,54};
+    char *label[]={"HULL","SHOT","REACH"};
+    for (int i=0;i<3;i++) {
+        int y=6+i*3;
+        lineText(17,y,label[i]);
+        number(34,y,val[i]);
+        meter(138,y*8+10,155,val[i],max[i],ink);
+    }
+}
 void radar(void) {
     const int x = 247, y = 170, w = 66, h = 29;
     solid(x, y, w, h, RGB(2, 7, 7), 0);
@@ -117,6 +182,10 @@ void radar(void) {
     for (int i = 0; i < h; i += 7)
         solid(x, y + i, w, 1, RGB(4, 10, 10), 0);
     int left = (camera - 82) * w / LENGTH, right = (camera + 82) * w / LENGTH;
+    if (left < 0) left = 0;
+    if (left >= w) left = w - 1;
+    if (right < 0) right = 0;
+    if (right >= w) right = w - 1;
     solid(x + left, y, right - left, 1, RGB(18, 23, 19), 0);
     solid(x + left, y + h - 1, right - left, 1, RGB(18, 23, 19), 0);
     solid(x + left, y, 1, h, RGB(18, 23, 19), 0);
@@ -126,9 +195,15 @@ void radar(void) {
         solid(x + (s ? w - 4 : 1), y + 12, 3, 5, c, 0);
         for (int i = 0; i < game.count[s]; i++) {
             Vehicle *v = &game.field[s][i];
-            if (v->hp > 0)
-                solid(x + v->position.u * (w - 2) / LENGTH, y + v->position.v * (h - 2) / WIDTH, 2,
-                      2, c, 0);
+            if (v->hp > 0) {
+                int u = v->position.u * (w - 2) / LENGTH;
+                int vpos = v->position.v * (h - 2) / WIDTH;
+                if (u < 0) u = 0;
+                if (u > w - 2) u = w - 2;
+                if (vpos < 0) vpos = 0;
+                if (vpos > h - 2) vpos = h - 2;
+                solid(x + u, y + vpos, 2, 2, c, 0);
+            }
         }
     }
 }
@@ -138,13 +213,12 @@ void commandKeys(int engaged) {
     for (int i = 0; i < 4; i++) {
         int x = 4 + i * 79;
         /* Pressed-metal key caps occupy the final command row. */
-        int key = 208 * 320 + x;
         int known = 0;
         for (int j = 0; j < panels; j++)
-            if (drawn[j] == key)
+            if (drawn[j].cap && drawn[j].x == x)
                 known = 1;
-        if (!known && panels < 8) {
-            drawn[panels++] = key;
+        if (!known && panels < 16) {
+            drawn[panels++] = (Panel){x, 207, 76, 14, 0, 1};
             solid(x, 207, 76, 14, RGB(5, 8, 10), 1);
             solid(x, 207, 76, 1, RGB(14, 17, 18), 1);
             solid(x, 220, 76, 1, RGB(1, 2, 3), 1);
