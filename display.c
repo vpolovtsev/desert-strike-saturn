@@ -2,11 +2,14 @@
 #include "atmosphere.h"
 #define BASE_ART 0x6a000
 #define ROAD_ART 0x76000
+enum { PANEL_WIDTH=40, MAP_FRAME_BYTES=32*56/2, MAP_GROUP_BYTES=32+3*MAP_FRAME_BYTES,
+       MAP_BYTES=9*MAP_GROUP_BYTES };
 /* The two gaps straddling effects/ground hold 36 four-bit directional frames.
    All poses of one chassis share its RGB555 lookup table. SRCA/COLR use 8-byte units. */
 #define TURN_A 0x61c00
 #define TURN_B 0x7c000
 #define TURN_BYTES (48 * 40 / 2)
+typedef char MapVramBounds[(ROAD_ART+MAP_BYTES<=TURN_B)?1:-1];
 #define PROP_A 0x68a00
 #define PROP_B 0x7ee00
 #define PROP_BYTES 1376
@@ -78,7 +81,6 @@ static void orbitPlate(int race) {
 }
 extern void sectorBackdrop(void);
 const Uint16 accent[] = {RGB(30, 18, 7), RGB(13, 26, 30), RGB(16, 27, 10)};
-static const Uint16 ground[] = {RGB(19, 11, 7), RGB(10, 11, 17), RGB(9, 15, 12)};
 static const Uint16 shade[] = {RGB(12, 7, 5), RGB(6, 7, 12), RGB(5, 9, 8)};
 int camera;
 static int currentArt = -1;
@@ -124,7 +126,10 @@ void present(void) {
     }
 }
 Point project(int u, int v, int z) {
-    Point p = {160 + u - camera - v + WIDTH / 2, 111 + (u - camera + v - WIDTH / 2) / 2 - z};
+    /* Snap world and camera independently. Odd camera positions must translate
+       the whole field, not reshape every other edge of the tessellation. */
+    Point p = {160 + u - v + WIDTH/2 - camera,
+               111 + ((u + v - WIDTH/2) >> 1) - (camera >> 1) - z};
     return p;
 }
 static void quad(Point a, Point b, Point c, Point d, Uint16 color, int depth) {
@@ -220,28 +225,38 @@ void paintUnits(void) {
         else do { *v++=0; } while (--word);
     }
     v = (volatile Uint16 *)(SpriteVRAM + ROAD_ART);
-    for (int i = 0; i < 6 * 32 * 64; i++)
+    for (int i = 0; i < MAP_BYTES/2; i++)
         v[i] = roads[i];
     effectsInit();
 }
-int depthAt(Point p) { return 370 - (p.u - camera + p.v - WIDTH / 2) / 3; }
-static int visible(Point p) {
-    Point q = project(p.u, p.v, 0);
-    return q.u >= -24 && q.u <= 344 && q.v >= -12 && q.v <= 251;
+/* Sort world footprints, not view-relative quotients. Panning must never
+   change the order of two stationary actors which overlap on screen. */
+int depthAt(Point p) { return 416 - ((p.u + p.v) >> 1); }
+static int intersects(Point p,int left,int top,int right,int bottom) {
+    return p.u+right>=0 && p.u+left<320 && p.v+bottom>=0 && p.v+top<224;
 }
 static void beam(Point from, Point to, int color, int depth, int size) {
     Point a = project(from.u, from.v, 6), b = project(to.u, to.v, 4), c = b, d = a;
-    c.v += size;
-    d.v += size;
+    if ((a.u<0 && b.u<0) || (a.u>=320 && b.u>=320) ||
+        (a.v<0 && b.v<0) || (a.v>=224 && b.v>=224)) return;
+    if (absval(a.u-b.u)>=absval(a.v-b.v)) { c.v+=size; d.v+=size; }
+    else { c.u+=size; d.u+=size; }
     quad(a, b, c, d, color, depth);
 }
 static void drawVehicle(int s, int i) {
     Vehicle *v = &game.field[s][i];
     Point pos = v->position;
-    if (v->hp <= 0 || !visible(pos))
+    if (v->hp <= 0)
         return;
     int race = game.race[s], k = v->kind, depth = depthAt(pos);
     Point p = project(pos.u, pos.v, 0);
+    if (v->flash && race == 0 && k == 0) {
+        Point from = {pos.u, pos.v + 2}, to = {v->aim.u, v->aim.v + 2};
+        beam(pos, v->aim, RGB(10, 29, 27), depth - 2, 1);
+        beam(from, to, RGB(31, 21, 9), depth - 3, 1);
+    } else if (v->flash && (race == 1 || (race == 0 && k == 2)))
+        beam(pos, v->aim, accent[race], depth - 2, k == 2 ? 2 : 1);
+    if (!intersects(p,-25,-38,25,8)) return;
     tile(pos.u - 5, pos.v - 3, 12, 8, 0, shade[game.locale], 464);
     tile(pos.u - 4, pos.v + 4, 7, 2, 0, s ? RGB(31, 9, 8) : RGB(7, 28, 23), 460);
     if (v->variant)
@@ -274,18 +289,13 @@ static void drawVehicle(int s, int i) {
     if (v->flash > 3)
         sprite.XA += (sprite.CTRL & 0x10) ? 1 : -1;
     slSetSprite(&sprite, depth * 65536);
-    if (v->flash && race == 0 && k == 0) {
-        Point from = {pos.u, pos.v + 2}, to = {v->aim.u, v->aim.v + 2};
-        beam(pos, v->aim, RGB(10, 29, 27), depth - 2, 1);
-        beam(from, to, RGB(31, 21, 9), depth - 3, 1);
-    } else if (v->flash && (race == 1 || (race == 0 && k == 2)))
-        beam(pos, v->aim, accent[race], depth - 2, k == 2 ? 2 : 1);
 }
 static void structures(int s) {
     int race = game.race[s];
     for (int t = 0; t < 3; t++) {
         Point p = building(s, t);
-        if (!visible(p))
+        Point pos = project(p.u, p.v, 0);
+        if (!intersects(pos,-28,-44,28,12) && !(t<2 && game.fort[s][t].flash))
             continue;
         Defense *d = t < 2 ? &game.fort[s][t] : 0;
         int w = t == 2 ? 22 : 12, depth = depthAt(p), x = p.u - w / 2, y = p.v - w / 2;
@@ -296,7 +306,6 @@ static void structures(int s) {
         }
         if (!d && game.base[s] <= 0)
             continue;
-        Point pos = project(p.u, p.v, 0);
         SPRITE sprite = {0};
         sprite.CTRL = s ? 0x10 : 0;
         sprite.PMOD = 0xa8;
@@ -313,14 +322,21 @@ static void structures(int s) {
         }
     }
 }
-static void road(int u, int v, int width, int texture, int depth) {
-    Point a = project(u, v, 0), b = project(u + 40, v, 0);
-    Point c = project(u + 40, v + width, 0), d = project(u, v + width, 0);
+/* Consecutive world columns are adjacent strips of one painted material.
+   Each strip is independently addressable; every column shares its vertices
+   with its neighbour, including the two outside the playable base endpoints. */
+static void mapPanel(Point a,Point b,Point c,Point d,int material,int phase,int row,int rows,int depth) {
+    if ((a.u<0 && b.u<0 && c.u<0 && d.u<0) ||
+        (a.u>=320 && b.u>=320 && c.u>=320 && d.u>=320) ||
+        (a.v<0 && b.v<0 && c.v<0 && d.v<0) ||
+        (a.v>=224 && b.v>=224 && c.v>=224 && d.v>=224)) return;
+    int addr=ROAD_ART+material*MAP_GROUP_BYTES;
     SPRITE sprite = {0};
     sprite.CTRL = 2;
-    sprite.PMOD = 0xe8;
-    sprite.SIZE = (4 << 8) | 64;
-    sprite.SRCA = (ROAD_ART + texture * 32 * 64 * 2) / 8;
+    sprite.PMOD = 0xc8;   /* opaque RGB lookup, no end codes */
+    sprite.COLR = addr/8;
+    sprite.SIZE = (4 << 8) | rows;
+    sprite.SRCA = (addr+32+phase*MAP_FRAME_BYTES+row*16)/8;
     sprite.XA = a.u - 160;
     sprite.YA = a.v - 112;
     sprite.XB = b.u - 160;
@@ -331,68 +347,71 @@ static void road(int u, int v, int width, int texture, int depth) {
     sprite.YD = d.v - 112;
     slSetSprite(&sprite, depth * 65536);
 }
+static void road(int u,int v,int width,int material,int phase,int depth) {
+    mapPanel(project(u,v,0),project(u+PANEL_WIDTH,v,0),
+             project(u+PANEL_WIDTH,v+width,0),project(u,v+width,0),material,phase,0,56,depth);
+}
 
-static void terrainDetail(int u, int loc) {
-    static const Uint16 marking[] = {RGB(29, 19, 10), RGB(25, 24, 12), RGB(14, 28, 22)};
+static void terrainDetail(int u,int loc,int phase) {
+    static const Uint16 marking[] = {RGB(23,16,9),RGB(22,20,13),RGB(12,20,18)};
     if (u >= 200 && u < 400) {
         int v = loc == 0 ? 0 : loc == 1 ? 28 : 48;
         int width = loc == 0 ? 32 : loc == 1 ? 24 : 32;
-        road(u, v, width, loc + 3, 486);
-        if (loc == 1) {
-            tile(u, v + 4, 40, 1, 1, marking[loc], 483);
-            tile(u, v + width - 5, 40, 1, 1, marking[loc], 483);
-        } else {
-            for (int n = 0; n < 2; n++)
-                tile(u + 5 + n * 19, loc == 0 ? v + width - 2 : v + 2,
-                     10, 1, 1, marking[loc], 483);
-        }
+        road(u,v,width,loc*3+1,phase,486);
+        /* Broken survey marks describe the perimeter without painting over
+           the induction inlay, stone berm or flooded shelf that they mark. */
+        int edge=loc==2?v:v+width-1;
+        tile(u+3,edge,7,1,0,marking[loc],483);
+        if (loc==1) tile(u+3,v,7,1,0,marking[loc],483);
     }
 }
 
-/* Shared staggered edges keep adjacent basin patches watertight. */
-static int basinEdge(int u, int band, int side) {
-    static const int edges[2][4] = {{0, 12, 28, 48}, {0, 18, 43, 72}};
-    int jitter = band ? ((u / 40 * 11 + band * 7) % 19) - 9 : 0;
-    return side ? WIDTH + edges[side][band] + jitter : -edges[side][band] - jitter;
+/* Farther banks silhouette the vistas; the near alluvial fan runs under
+   the bottom of the viewport. There is no exposed back side of a board. */
+static int basinEdge(int col,int band,int side) {
+    static const short edges[2][4]={{0,12,28,45},{0,23,62,189}};
+    static const signed char drift[]={-2,-4,-3,-1,2,4,5,3,0,-3,-6,-5,-1,3,4,1};
+    int jitter=(drift[(col+band+side*7)&15]*band)>>1;
+    return side?WIDTH+edges[side][band]+jitter:-edges[side][band]-jitter;
 }
-
-static void basinPatch(int u, int band, int side, int loc) {
-    static const int heights[2][4] = {{-4, -2, 1, -5}, {-4, -6, -11, -18}};
-    const int *z = heights[side];
-    int a = basinEdge(u, band, side), b = basinEdge(u + 40, band, side);
-    int c = basinEdge(u + 40, band + 1, side), d = basinEdge(u, band + 1, side);
-    Point p = project(u, a, z[band]), q = project(u + 40, b, z[band]);
-    Point r = project(u + 40, c, z[band + 1]), s = project(u, d, z[band + 1]);
-    /* Each pair spans a complete 40-unit panel. Allow room for its cliff face. */
-    if ((p.u < 0 && q.u < 0 && r.u < 0 && s.u < 0) ||
-        (p.u > 319 && q.u > 319 && r.u > 319 && s.u > 319) ||
-        (p.v < 5 && q.v < 5 && r.v < 5 && s.v < 5) ||
-        (p.v > 224 && q.v > 224 && r.v > 224 && s.v > 224)) return;
-    SPRITE sprite = {0};
-    sprite.CTRL = 2;
-    sprite.PMOD = 0xe8;
-    sprite.SIZE = (4 << 8) | 64;
-    sprite.SRCA = (ROAD_ART + loc * 32 * 64 * 2) / 8;
-    sprite.XA = p.u - 160; sprite.YA = p.v - 112;
-    sprite.XB = q.u - 160; sprite.YB = q.v - 112;
-    sprite.XC = r.u - 160; sprite.YC = r.v - 112;
-    sprite.XD = s.u - 160; sprite.YD = s.v - 112;
-    slSetSprite(&sprite, (506 + band) * 65536);
-    if (side && band == 2)
-        quad(s, r, project(u + 40, c, z[3] - 16),
-             project(u, d, z[3] - 16), shade[loc], 510);
+static const signed char shoreZ[3][2][4]={
+    {{0,3,8,5},{0,-4,-10,-13}}, {{0,2,4,8},{0,-2,-7,-9}},
+    {{0,-2,0,1},{0,-3,-6,-8}}};
+static int shoreLine(int col,int step,int band,int side) {
+    int a=basinEdge(col,band,side);
+    return a+(basinEdge(col+1,band,side)-a)*step/PANEL_WIDTH;
+}
+static void shore(int u,int col,int side,int loc,int phase) {
+    /* Cut one painting across adjoining slopes; do not squeeze the whole
+       56-row image into each thin contour. The outer near apron starts a new bank. */
+    static const unsigned char crops[2][3][2]={{{0,15},{15,20},{35,21}},{{0,20},{20,36},{0,56}}};
+    const signed char *z=shoreZ[loc][side];
+    int bandV=side?WIDTH:0;
+    Point a=project(u,bandV,0),b=project(u+PANEL_WIDTH,bandV,0);
+    for (int i=1;i<=3;i++) {
+        Point c=project(u+PANEL_WIDTH,basinEdge(col+1,i,side),z[i]);
+        Point d=project(u,basinEdge(col,i,side),z[i]);
+        const unsigned char *crop=crops[side][i-1];
+        mapPanel(a,b,c,d,loc*3+2,phase,crop[0],crop[1],502+i);
+        a=d;b=c;
+    }
 }
 
 static void basinProp(int u, int side, int loc) {
     int seed = u / 40;
     /* The near shore stays far enough from the lane that even the tallest
        sprite cannot project over it; the far shore can sit closer. */
-    int v = side ? WIDTH + 62 + (seed * 5 % 12) : -23 - (seed * 7 % 17);
-    Point pos = {u + 18, v}, p = project(pos.u, pos.v, side ? -15 : -1);
+    /* Anchor to the mesh itself: exact near edge, midpoint of far strip. */
+    int v=shoreLine(seed,18,2,side),z=shoreZ[loc][side][2];
+    if (!side) {
+        v=(v+shoreLine(seed,18,3,0))>>1;
+        z=(z+shoreZ[loc][0][3])>>1;
+    }
+    Point pos={u+18,v},p=project(pos.u,v,z);
     int frame = loc * 2 + ((seed / 3 + side) & 1);
     int addr = frame < 3 ? PROP_A + frame * PROP_BYTES : PROP_B + (frame - 3) * PROP_BYTES;
     int w = 30 + (seed % 3) * 5, h = w * 56 / 48;
-    if (p.u + w / 2 < 0 || p.u - w / 2 > 319 || p.v < 25 || p.v - h > 224) return;
+    if (!intersects(p,-w/2,-h,(w+1)/2,0)) return;
     SPRITE sprite = {0};
     sprite.CTRL = 2;
     sprite.PMOD = 0x88;
@@ -409,8 +428,9 @@ static void basinProp(int u, int side, int loc) {
 /* Shore installations are scenery, not targets. Keep the road-side sightline
    clear, including when the camera follows the leading vehicle. */
 static void installation(int u,int loc) {
-    Point pos={u,-21}, p=project(u,-21,0);
-    if (p.u < -40 || p.u > 360 || p.v < 16 || p.v > 265) return;
+    int col=u/PANEL_WIDTH,v=shoreLine(col,u-col*PANEL_WIDTH,2,0);
+    Point pos={u,v},p=project(u,v,shoreZ[loc][0][2]);
+    if (!intersects(p,-28,-56,27,7)) return;
     int addr=LANDMARK_BASE+loc*LANDMARK_BYTES;
     int pose=(game.tick>>4)&1;
     SPRITE spr={0};
@@ -436,7 +456,7 @@ static void irisGrid(int u) {
 }
 static void relay(void) {
     Point p = relaySite(game.locale);
-    if (!visible(p)) return;
+    if (!intersects(project(p.u,p.v,0),-34,-24,34,18)) return;
     int u=p.u, v=p.v, depth=depthAt(p);
     int ink=game.relayOwner==0 ? RGB(5,31,24) : game.relayOwner==1 ? RGB(31,10,8) : RGB(31,23,10);
     /* Ground transponder: keep the moving beacon above the mast but below
@@ -453,24 +473,25 @@ static void relay(void) {
 }
 void arena(int column, int row, int planning) {
     int loc = game.locale;
-    slScrPosNbg1((camera / 96) * 65536, 0);
-    for (int u = 0; u < LENGTH; u += 40)
-        for (int side = 0; side < 2; side++) {
-            if (absval(u + 20 - camera) > 315) continue;
-            for (int band = 0; band < 3; band++) basinPatch(u, band, side, loc);
-            if ((u / 40 + side) % 2 == 0) basinProp(u, side, loc);
+    slScrPosNbg1((camera-85)*4096,0);
+    /* Inverse isometric x/y bounds: all visible ground, even beyond either
+       base cap. Offscreen portions are rejected with the projected corners. */
+    int first=(camera-260)/PANEL_WIDTH-1, last=(camera+225)/PANEL_WIDTH+1;
+    int phase=(first+30)%3;
+    for (int col=first;col<=last;col++) {
+        int u=col*PANEL_WIDTH;
+        road(u,0,WIDTH,loc*3,phase,490);
+        for (int side=0;side<2;side++) {
+            shore(u,col,side,loc,phase);
+            if (u>=0 && u<LENGTH && ((col+side)&1)==0) basinProp(u,side,loc);
         }
-    for (int u = 0; u < LENGTH; u += 40) {
-        if (absval(u + 20 - camera) > 226)
-            continue;
-        slab(u, 0, 40, WIDTH, 5, -5, ground[loc], shade[loc], shade[loc], 494);
-        road(u, 0, WIDTH, loc, 490);
-        terrainDetail(u, loc);
+        terrainDetail(u,loc,phase);
         if (game.mission==7) irisGrid(u);
+        if (++phase==3) phase=0;
     }
     installation(157,loc); installation(344,loc); installation(518,loc);
     relay();
-    if (planning && camera < 290) {
+    if (planning && camera <= 325) {
         for (int c = 0; c < COLUMNS; c++)
             for (int r = 0; r < ROWS; r++) {
                 Point p = cell(0, c, r);

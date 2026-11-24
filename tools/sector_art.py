@@ -24,9 +24,13 @@ p = im.load()
 for y in range(H):
     for x in range(W):
         f = noise(x/70, y/70) + .45*noise(x/22, y/22) + .18*noise(x/9, y/9)
-        ribbon = exp(-abs(y-158+.31*x-16*sin(x/90))/26)
-        a = max(0, f-.44)*ribbon
-        p[x, y] = rgb((5+34*a, 11+38*a, 24+57*a))
+        # A torn reflection nebula through the visible portion of the chart.
+        # Its shadows stay quiet under route strokes and the station brackets.
+        center=114-.24*x+13*sin(x/64)+10*(f-.7)
+        ribbon=exp(-abs(y-center)/13)
+        cold=max(0,f-.51)*ribbon
+        dust=max(0,noise(x/39+3,y/29)-.47)*exp(-abs(y-center-9)/5)
+        p[x,y]=rgb((5+27*cold+49*dust,10+46*cold+17*dust,23+57*cold+22*dust))
 d = ImageDraw.Draw(im)
 for i in range(520):
     x, y = rng.randrange(W), rng.randrange(H)
@@ -54,22 +58,33 @@ def sphere(cx,cy,r,base,mode,seed):
             z=sqrt(1-dist); lon, lat=atan2(a,z),asin(b)
             u,v=lon*3.1+seed, lat*3.1+seed*2
             f=noise(u,v)+.47*noise(2.7*u,2.7*v)+.25*noise(6*u,6*v)
+            tint=[1,1,1]
             if mode=='gas':
-                f=.6+.2*sin(lat*17+2*f+a)+.2*sin(lat*54+5*f+a)+.14*noise(4*u,4*v)
+                bend=.9*sin(lon*4+seed)+2.3*noise(2*u,2*v)
+                eye=((a-.19)**2/.24**2+(b-.16)**2/.13**2)
+                f=.77+.22*sin(lat*21+bend)+.13*sin(lat*48+1.7*bend)
+                if eye<2.4: f+=.24*cos(eye*5)*exp(-eye)
+                tint=(.88+.24*max(0,f-.55),1,.94+.12*sin(lat*22+bend))
             elif mode=='moon':
                 f=.69+.29*f
                 for dx,dy,rad in [(-.43,-.27,.23),(.14,.21,.36),(-.38,.48,.15),(.28,-.56,.13)]:
                     q=((a-dx)**2+(b-dy)**2)/rad**2
                     if q<1.15: f+=.24 if q>.75 else -.27+.2*(b-dy)/rad
+            elif mode=='mesa':
+                ridge=abs(sin(lon*5+lat*9+noise(u*2,v*2)*4))
+                f=.64+.42*noise(u*3,v*3)+.14*int(f*5)/4
+                if ridge<.24: f*=.72+ridge
+                if lat<-.83: tint=(1.1,1.4,1.5)
             else: f=(.45+f*.52 if f<.88 else .99+f*.15)
             light=max(0,-.69*a-.55*b+.41*z)
             rim=(1-z)**3 * (.6+.4*light)
-            p[x,y]=rgb([k*f*(.11+light*.94)+rim*(k*.52+36)+ambient for k,ambient in zip(base,(3,7,15))])
+            p[x,y]=rgb([k*t*f*(.12+light*.94)+rim*(k*.56+40)+ambient
+                        for k,t,ambient in zip(base,tint,(3,7,15))])
 
 # Eight destinations; the approach below them shows the curvature of home.
 sphere(40,439,270,(56,123,149),'rock',21)
-sphere(64,84,15,(231,135,67),'rock',3)
-sphere(159,63,17,(131,194,215),'gas',11)
+sphere(64,84,17,(221,141,83),'mesa',3)
+sphere(159,63,18,(155,197,219),'gas',11)
 sphere(109,126,10,(156,154,151),'moon',5)
 sphere(218,124,12,(196,124,159),'rock',7)
 # Ring passes behind the terminator and back in front of the near hemisphere.
@@ -89,13 +104,18 @@ rings(False); sphere(264,73,21,(130,194,143),'gas',9); rings(True)
 d.polygon([(34,124),(39,119),(48,120),(53,124),(50,129),(42,131),(38,128)],
           fill=(58,68,73), outline=(142,155,151))
 d.line([(37,124),(48,126),(51,124)], fill=(218,171,102), width=2)
-d.line([(42,119),(40,115)], fill=(154,164,161), width=2)
-d.line([(45,127),(48,132)], fill=(99,113,117), width=2)
+d.polygon([(32,123),(39,120),(48,122),(47,124),(37,125)],fill=(134,154,156))
+d.line([(37,125),(48,127),(51,124)], fill=(218,171,102), width=2)
+d.line([(43,128),(51,132),(53,131)],fill=(144,119,81))
+d.line([(43,121),(40,115),(38,116)], fill=(154,164,161))
 d.ellipse((198,69,208,79), fill=(68,114,128), outline=(164,220,222))
 d.polygon([(203,63),(205,70),(203,74),(201,70)], fill=(157,209,215))
 d.polygon([(203,85),(205,78),(203,74),(201,78)], fill=(94,167,178))
 d.line((193,74,213,74), fill=(166,213,209), width=2)
 d.rectangle((201,72,205,76), fill=(243,222,151))
+for xx in (191,207):
+    d.polygon([(xx,71),(xx+5,70),(xx+6,76),(xx+1,77)],fill=(64,94,122),outline=(98,135,152))
+    d.line((xx+3,72,xx+4,75), fill=(142,144,125))
 sphere(286,121,8,(210,102,76),'rock',17)
 d.line((277,117,282,119), fill=(173,184,173), width=2)
 d.line((290,124,295,127), fill=(116,131,134), width=2)

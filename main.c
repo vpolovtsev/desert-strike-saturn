@@ -18,7 +18,7 @@ static int previousKind, previousVariant;
 static int armoryView;
 static const char *message = "";
 static unsigned frame,registryStart;
-static int follow;
+static int follow,panSpeed;
 
 static void change(enum Screen next) {
     screen = next;
@@ -38,6 +38,7 @@ static void enterField(void) {
     moving = -1;
     variant = 0;
     camera = destination = game.fighting ? LENGTH / 2 : 85;
+    panSpeed=shoulderFrames=0;
     follow = game.fighting;
     paintUnits();
     art(1 + locale);
@@ -82,12 +83,14 @@ static void cameraInput(Uint16 down, Uint16 press) {
             destination = left ? 85 : LENGTH - 85;
     } else
         shoulderFrames = 0;
-    int d = destination - camera;
-    if (d > 8)
-        d = 8;
-    if (d < -8)
-        d = -8;
-    camera += d;
+    int d=destination-camera;
+    int speed=d>0?(d+7)/8:(d-7)/8;
+    if (speed>7) speed=7; else if (speed<-7) speed=-7;
+    if (panSpeed<speed) panSpeed++;
+    else if (panSpeed>speed) panSpeed--;
+    if ((panSpeed>=0 && d>=0 && panSpeed>d) || (panSpeed<=0 && d<=0 && panSpeed<d))
+        panSpeed=d;
+    camera+=panSpeed;
 }
 static void fleet(void) {
     registryStart=frame;

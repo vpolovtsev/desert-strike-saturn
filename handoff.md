@@ -1,6 +1,6 @@
 # Desert Strike Saturn — The Signal Run: Black Iris
 
-Run `play.cmd`, or extract **`build/Desert-Strike-Black-Iris-Sortie.zip`** and open **`game.cue`** with its ISO and seven WAVs alongside it. Start → choose fleet → Start opens the chart. Up/Down selects a fully unlocked skirmish. **Z** at the registry replays the selected fleet's own carrier launch and, after campaign victory, the extraction.
+Run `play.cmd`, or extract **`build/Desert-Strike-Black-Iris-Survey.zip`** and open **`game.cue`** with its ISO and seven WAVs alongside it. Start → choose fleet → Start opens the chart. Up/Down selects a fully unlocked skirmish. **Z** at the registry replays the fleet's launch and, after campaign victory, the extraction.
 
 ## Playable state
 
@@ -10,7 +10,16 @@ Run `play.cmd`, or extract **`build/Desert-Strike-Black-Iris-Sortie.zip`** and o
 - Launch and extraction are real-time VDP1 sequences against four VDP2 orbital skies. Three animated shore landmarks, support effects, pulse telemetry, directional Meridian banks and held cells are retained. Original oscillator score *Event Horizon* is CD track 08. No new combat or save fields in this pressing.
 - Battle v3 appends tech and seal counters. The 3,208-byte v2 body is an enforced prefix; valid previous battles get zeroed extension fields. Pilot v2 migrates the old anchorage and preserves clears, kits and manual guidance. Two independent checksummed journals; a corrupt new record does not invalidate an older generation. Prototype v1 battles are still rejected.
 
-## Sortie pressing
+## Survey pressing
+
+- Nine original field paintings (lane, tactical zone, shore per theater) packed as 27 word-addressable VDP1 panels and nine RGB555 palettes, **24,480 bytes** total. Adjoining slopes sample rows of the same painting. Ground continues past both bases, and the star chart has new planet surfaces, station detail and a dust lane. No combat, input mapping, CD or save-format changes.
+- Projected battlefield vertices and actor painter keys no longer change relative to each other during a pan. The flight renderer crops in source rows, including a sub-row remnant, keeps shared near-plane intersections consistent and frames the exterior, rotating ship and transit between UI panels. `build/qa/geometry-results.txt` covers 21,696 route samples, 1,536 registry poses and 1,038 cinematic ticks. A host pass alone did not catch a malformed corner on the SH2; the captured VDP1 command table is the platform check.
+- `build/qa/build.json`: `__bend=0x060BC484`, **15,228 bytes** below `WORK_AREA`, 16 packed assets, 15 non-overlapping VDP1 ranges, seven CD tracks. Nine CRC-checked archive members; SHA-256 `6be04f49537f6bbfafd896e600ef10a8938ff9fa002c6ec9f30737550432298f`.
+- Release-disc Mednafen tour `build/qa/emulator/20261124-072057-080`: each theater panned 215 native pixels in 46 moving presentations. All **2,892,263** sampled road and shore colors landed on the expected pixel. `build/qa/survey-pans.json`, `survey-pans.webp` and `survey-terrain.png` contain the counts and actual captures.
+- `build/qa/emulator/20261124-072232-991/formation-cadence.json`: a 40v40 Choir mirror kept both team markers visible during the sampled engagement (77 large mask changes in 2.574 emulated seconds). The harness lost its window handle on exit after the final pause image; all five PNGs matched frames in the completed movie exactly. Not a console frame-rate measurement.
+- `build/qa/survey-command-proof.json`: **2,638/2,638** expected cinematic commands matched Saturn VDP1 RAM across 13 samples covering all three launches and the Iris fracture/escape, including texture address, dimensions and all four vertices. `survey-cinema.png` and `survey-finale.png` are captured frames. Exterior probes `20261124-072436-529` and `20261124-072545-853`; cleared-pilot extraction and live flagship pulse `20261124-072509-451` (all under `build/qa/emulator/`).
+
+## Sortie pressing (previous)
 
 - Wayline Seven launches from magnetic jaws on a survey carrier with twin deck booms. Corona of Hours has a shuttered Votive Gate, an open annular flight path, glass belfries and a ringed planet. Mother-of-Echoes has a dilating throat, arched ribs, amber sacs, moving fronds and a two-moon nursery. Each fleet has a pair of original SCSP departure cues.
 - The fifteen chassis are posed meshes with eight distinct field cels and a separate specialist CLUT each. **C** opens the armory; **Z** cycles four 96×80 sculpt views and the live combat poses. The field bank expands from 36,728 to 115,680 bytes; the 60 studio views use 74,708 bytes and share a single 3,840-byte decode buffer with field uploads and orbital loads. No extra combat draw calls for the livery.

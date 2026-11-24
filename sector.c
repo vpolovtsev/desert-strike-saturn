@@ -49,13 +49,13 @@ static void stroke(int x,int y,int u,int v,int col,int depth) {
     slSetSprite(&q,depth*65536);
 }
 
-typedef struct { int x,y,cs,sn,scale,bank,depthBias; } View;
+typedef struct { int x,y,cs,sn,scale,bank,depthBias,originX,originY,originZ; } View;
 static Vertex projectShip(const View *v,int x,int y,int z) {
-    /* Preserve fractional depth through projection, instead of rounding to
-       model units and skipping native pixels during a slow turn. */
+    /* Keep component origins fractional until the final projection. */
     int cross=x*v->sn+y*v->cs, up=z*256+y*v->bank;
-    Vertex p={v->x+(((x*v->cs-y*v->sn)*v->scale+32768)>>16),
-              v->y+(((cross-2*up)*v->scale+65536)>>17),((cross+up+128)>>8)+v->depthBias};
+    Vertex p={v->x+(((x*v->cs-y*v->sn)*v->scale+v->originX+32768)>>16),
+              v->y+(((cross-2*up)*v->scale+v->originY+65536)>>17),
+              ((cross+up+v->originZ+128)>>8)+v->depthBias};
     return p;
 }
 /* The hulls are lofted along X.  Their end caps matter when the ship turns
@@ -102,12 +102,18 @@ static int hullPattern(int material,int section,int facet) {
     return inset?1:0;
 }
 
+/* Use the complete projected polygon: a quantized first triangle can vanish
+   while the other half remains visible, including for c == d triangles. */
+static int area(Vertex a,Vertex b,Vertex c,Vertex d) {
+    return (c.x-a.x)*(d.y-b.y)-(c.y-a.y)*(d.x-b.x);
+}
 static int facing(Vertex a,Vertex b,Vertex c) {
-    return (b.x-a.x)*(c.y-a.y)-(b.y-a.y)*(c.x-a.x)>0;
+    return area(a,b,c,c)>0;
 }
 static void panel3(Vertex a,Vertex b,Vertex c,Vertex d,int color,int twoSided) {
-    if (!facing(a,b,d)) {
-        if (!twoSided || !facing(d,c,a)) return;
+    int winding=area(a,b,c,d);
+    if (!winding || (winding<0 && !twoSided)) return;
+    if (winding<0) {
         Vertex t=a; a=d; d=t; t=b; b=c; c=t;
     }
     face(a,b,c,d,color,260-(a.z+b.z+c.z+d.z)/8);
@@ -127,15 +133,15 @@ static void cap(Vertex *r,int rear,int color,int material,int textured) {
         else panel3(e,f,r[4],r[5],color,0);
     } else {
         int palette=material*4+(rear?3:1), pattern=hullPattern(material,0,3);
-        if (facing(a,b,d)) hullFace(a,b,c,d,pattern,palette,260-(a.z+b.z+c.z+d.z)/8,-1);
+        if (area(a,b,c,d)>0) hullFace(a,b,c,d,pattern,palette,260-(a.z+b.z+c.z+d.z)/8,-1);
         if (rear) { b=f; c=a; d=r[0]; a=e; }
         else { a=e; b=f; c=r[4]; d=r[5]; }
-        if (facing(a,b,d)) hullFace(a,b,c,d,pattern,palette,260-(a.z+b.z+c.z+d.z)/8,-1);
+        if (area(a,b,c,d)>0) hullFace(a,b,c,d,pattern,palette,260-(a.z+b.z+c.z+d.z)/8,-1);
     }
 }
 static void hull(const View *v,const Rib *r,int count,int offset,Finish coat,int material) {
     Vertex ring[2][6];
-    int detailed=material>=0 && v->scale>180;
+    int detailed=material>=0;
     for (int j=0;j<count;j++) {
         Vertex *next=ring[j&1];
         ringAt(v,&r[j],offset,next);
@@ -143,7 +149,7 @@ static void hull(const View *v,const Rib *r,int count,int offset,Finish coat,int
         Vertex *prev=ring[(j-1)&1];
         for (int k=0;k<6;k++) {
             Vertex a=prev[k],b=next[k],c=next[(k+1)%6],d=prev[(k+1)%6];
-            if (!facing(a,b,d)) continue;
+            if (area(a,b,c,d)<=0) continue;
             /* Each bevel has a different world-space normal. Rotate the
                directional light with the ship; top and underside retain fill. */
             int side=(v->cs*3+v->sn*2)/4;
@@ -299,7 +305,6 @@ static void drawHull(int race,View v,unsigned frame) {
     static const Rib prong[]={{-24,0,2,2,2},{-17,0,3,4,4},{-4,0,4,3,4},
                               {13,0,6,2,3},{30,0,9,1,1}};
     static const Rib gland[]={{-7,0,3,1,1},{-3,0,4,3,3},{3,0,4,3,3},{8,0,3,1,1}};
-    int scale=v.scale;
     hull(&v,body[race],7,0,skin[race],SKIN0+race);
     hull(&v,bridge[race],5,0,glass[race],GLASS0+race);
     /* Dark transverse frames break the canopy into individual panes. */
@@ -311,17 +316,11 @@ static void drawHull(int race,View v,unsigned frame) {
         for (int side=-1;side<=1;side+=2) {
             surface(&v,-21,side*6,0,-25,side*18,1,-8,side*20,1,9,side*6,1,skin[0].side);
             hull(&v,pod,6,side*18,engine,ENGINE);
-            if (scale>180) {
-                /* Armoured upper nacelle, recessed intake and exhaust lip. */
-                surface(&v,-27,side*15,4,-23,side*14,7,
-                        -8,side*14,7,0,side*16,4,skin[0].top);
-                surface(&v,-25,side*22,1,-25,side*22,4,
-                        -12,side*22,4,-9,side*21,1,skin[0].belly);
-                surface(&v,-29,side*15,-2,-29,side*21,-2,
-                        -29,side*21,2,-29,side*15,2,RGB(6,16,19));
-                surface(&v,3,side*16,-1,3,side*20,-1,
-                        3,side*20,2,3,side*16,2,RGB(4,9,11));
-            }
+            /* Armoured upper nacelle, recessed intake and exhaust lip. */
+            surface(&v,-27,side*15,4,-23,side*14,7,-8,side*14,7,0,side*16,4,skin[0].top);
+            surface(&v,-25,side*22,1,-25,side*22,4,-12,side*22,4,-9,side*21,1,skin[0].belly);
+            surface(&v,-29,side*15,-2,-29,side*21,-2,-29,side*21,2,-29,side*15,2,RGB(6,16,19));
+            surface(&v,3,side*16,-1,3,side*20,-1,3,side*20,2,3,side*16,2,RGB(4,9,11));
             /* Raised tail fins and narrow warning bars, not whole orange panels. */
             surface(&v,-26,side*17,4,-23,side*18,13,-13,side*18,10,-10,side*17,4,skin[0].side);
             surface(&v,-20,side*10,2,-18,side*15,2,-16,side*15,2,-18,side*10,2,RGB(28,16,5));
@@ -339,9 +338,7 @@ static void drawHull(int race,View v,unsigned frame) {
             surface(&v,-17,side*5,1,-22,side*21,3,-4,side*20,4,14,side*5,2,gold.side);
             hull(&v,prong,5,side*21,gold,GOLD);
             surface(&v,-15,side*20,5,-10,side*22,15,3,side*21,14,11,side*19,6,gold.trim);
-            if (scale>180)
-                surface(&v,-10,side*22,15,-8,side*24,11,
-                        4,side*23,10,3,side*21,14,gold.top);
+            surface(&v,-10,side*22,15,-8,side*24,11,4,side*23,10,3,side*21,14,gold.top);
         }
         /* A segmented, free-standing aureole around the raised bridge. */
         for (int i=0;i<32;i+=2) {
@@ -349,7 +346,7 @@ static void drawHull(int race,View v,unsigned frame) {
             Vertex b=projectShip(&v,sine[(i+10)&31]*17/256,sine[(i+2)&31]*13/256,14);
             stroke(a.x,a.y,b.x,b.y,gold.top,260-(a.z+b.z)/4);
         }
-        if (scale>180) {
+        {
             int lift=18+shipSin((int)(frame%128)*64)/128;
             Vertex top=projectShip(&v,2,0,lift+7);
             Vertex left=projectShip(&v,-3,-3,lift);
@@ -367,14 +364,11 @@ static void drawHull(int race,View v,unsigned frame) {
         surface(&v,-22,7,0,-27,23,-1,-7,25,1,20,8,2,skin[2].trim);
         for (int side=-1;side<=1;side+=2) {
             int tip=side<0?27:23;
-            if (scale>180) {
-                int flex=shipSin((int)(frame%128)*64+side*512)/80;
-                /* A hinged inner membrane follows the raised shell ribs. */
-                surface(&v,-18,side*9,3,-22,side*(tip-5),3+flex,
-                        2,side*(tip-4),4+flex,12,side*9,4,skin[2].trim);
-                surface(&v,-5,side*9,7,-2,side*11,9,
-                        4,side*11,9,7,side*9,7,glass[2].top);
-            }
+            int flex=shipSin((int)(frame%128)*64+side*512)/80;
+            /* A hinged inner membrane follows the raised shell ribs. */
+            surface(&v,-18,side*9,3,-22,side*(tip-5),3+flex,
+                    2,side*(tip-4),4+flex,12,side*9,4,skin[2].trim);
+            surface(&v,-5,side*9,7,-2,side*11,9,4,side*11,9,7,side*9,7,glass[2].top);
             for (int j=0;j<3;j++) {
                 int bx=-20+j*8;
                 surface(&v,bx,side*8,3,bx-5,side*(tip-3),2,
@@ -390,7 +384,8 @@ static void drawShip(int race,int x,int y,int scale,int yaw,int tilt,unsigned fr
 }
 void fleetShip(int race,unsigned frame) {
     hullArtInit();
-    drawShip(race,160,91+shipSin((frame&255)*32)/160,640,
+    static const short berth[3][2]={{94,488},{97,480},{87,528}};
+    drawShip(race,160,berth[race][0]+shipSin((frame&255)*32)/160,berth[race][1],
              28*256+(int)(frame&511)*16,32+shipSin((frame&255)*32)/5,frame);
 }
 static void linkPorts(int a,int b,int open,unsigned frame) {
@@ -408,6 +403,14 @@ static void linkPorts(int a,int b,int open,unsigned frame) {
         if (!blocked) stroke(x,y,u,v,
                open && ((frame/4)&30)==(unsigned)t ? RGB(28,31,26) : color,390);
     }
+}
+static void chartShip(int race,int x,int y,int scale,int yaw,unsigned frame) {
+    /* Both ends of the approach and the enlarged pass fit between the mast
+       and dispatch. The envelope includes the aureole, exhaust and wing tips. */
+    int w=(46*scale+255)>>8, top=(47*scale+255)>>8, foot=(28*scale+255)>>8;
+    if (x<2+w) x=2+w; else if (x>317-w) x=317-w;
+    if (y<32+top) y=32+top; else if (y>149-foot) y=149-foot;
+    drawShip(race,x,y,scale,yaw,36,frame);
 }
 void plotRoute(int race,int dock,int target,int travel,unsigned frame) {
     static const unsigned char prev[PORTS]={ANCHORAGE,0,1,0,1,2,5,5};
@@ -428,18 +431,14 @@ void plotRoute(int race,int dock,int target,int travel,unsigned frame) {
         }
     }
     Point a=fix[dock],b=fix[target];
-    if (travel<0) { drawShip(race,a.u+4,a.v-11,130,28*256,36,frame); return; }
+    if (travel<0) { chartShip(race,a.u+4,a.v-11,130,28*256,frame); return; }
     int t=travel*256/FLIGHT_FRAMES, arch=(t*(256-t))>>8;
     int mix=t*t*(768-2*t)>>16, swell=arch*arch>>6;
-    int scale=130+swell*6;
+    int scale=130+swell*4;
     int x=a.u+(b.u-a.u)*mix/256+((160-(a.u+b.u)/2)*swell>>6);
-    int y=a.v+(b.v-a.v)*mix/256-11-swell/2;
-    /* Reserve the lower briefing panel for text throughout the enlarged pass. */
-    int ceiling=153-(scale*64>>9);
-    if (y>ceiling) y=ceiling;
-    drawShip(race,x,y,scale,((b.u<a.u?16:0)+28)*256+
-             travel*8*256/FLIGHT_FRAMES,
-             36,frame);
+    int y=a.v+(b.v-a.v)*mix/256-11+((115-(a.v+b.v)/2)*swell>>6);
+    chartShip(race,x,y,scale,((b.u<a.u?16:0)+28)*256+
+              travel*8*256/FLIGHT_FRAMES,frame);
 }
 
 /* Clip at the near plane; VDP1 clips the projected geometry to the raster.
@@ -447,56 +446,111 @@ void plotRoute(int race,int dock,int target,int travel,unsigned frame) {
 static int cineClamp(int n,int lo,int hi) {
     return n<lo?lo:n>hi?hi:n;
 }
+/* Canonical endpoint order makes a shared edge intersect identically in both
+   traversal directions. Endpoints exactly on the plane are already inside. */
 static Vertex cineNear(Vertex a,Vertex b) {
     Vertex p;
-    int dz=b.z-a.z;
-    p.x=a.x+(b.x-a.x)*(64-a.z)/dz;
-    p.y=a.y+(b.y-a.y)*(64-a.z)/dz;
+    if (a.z>b.z) { Vertex t=a; a=b; b=t; }
+    p.x=a.x+(b.x-a.x)*(64-a.z)/(b.z-a.z);
+    p.y=a.y+(b.y-a.y)*(64-a.z)/(b.z-a.z);
     p.z=64;
     return p;
 }
-/* A small per-frame cache shares reciprocals across coplanar machinery. */
-static int cineZ[64],cineInv[64];
-static int cineReciprocal(int z) {
-    int slot=z&63;
-    if (cineZ[slot]!=z) {
-        cineZ[slot]=z;
-        cineInv[slot]=32768/z;
-    }
-    return cineInv[slot];
-}
 static int camX,camY,camRoll;
+/* All authored sheets project at 64..688 (the last deck ends at 88+4*150).
+   The SH-2 can look up Q14 focal lengths directly instead of dividing per vertex. */
+#define FOCUS(z) ((120<<14)/(z))
+#define FOCUS4(z) FOCUS(z),FOCUS(z+1),FOCUS(z+2),FOCUS(z+3)
+#define FOCUS16(z) FOCUS4(z),FOCUS4(z+4),FOCUS4(z+8),FOCUS4(z+12)
+#define FOCUS64(z) FOCUS16(z),FOCUS16(z+16),FOCUS16(z+32),FOCUS16(z+48)
+static const Uint16 cineFocal[]={FOCUS64(64),FOCUS64(128),FOCUS64(192),FOCUS64(256),
+    FOCUS64(320),FOCUS64(384),FOCUS64(448),FOCUS64(512),FOCUS64(576),FOCUS64(640)};
+#undef FOCUS64
+#undef FOCUS16
+#undef FOCUS4
+#undef FOCUS
+static Vertex cineProject(Vertex v) {
+    int x=v.x+camX,y=v.y+camY,k=cineFocal[v.z-64];
+    Vertex p={160+(((x*32-((y*camRoll)>>3))*k+(1<<18))>>19),
+              105+(((y*32+((x*camRoll)>>3))*k+(1<<18))>>19),v.z};
+    return p;
+}
+static int outside(Vertex a,Vertex b,Vertex c,Vertex d) {
+    return (a.x<0 && b.x<0 && c.x<0 && d.x<0) ||
+           (a.y<0 && b.y<0 && c.y<0 && d.y<0) ||
+           (a.x>319 && b.x>319 && c.x>319 && d.x>319) ||
+           (a.y>223 && b.y>223 && c.y>223 && d.y>223);
+}
+static Vertex rowPoint(Vertex a,Vertex b,int row,int rows) {
+    Vertex p={a.x+(b.x-a.x)*row/rows,a.y+(b.y-a.y)*row/rows,a.z+(b.z-a.z)*row/rows};
+    return p;
+}
+static void sheetBand(const Vertex *al,const Vertex *ar,const Vertex *br,const Vertex *bl,
+                      int material,int first,int rows,int light) {
+    int depth=cineClamp(160+(al->z+br->z)/4,1,510);
+    Vertex a=cineProject(*al),b=cineProject(*ar),c=cineProject(*br),d=cineProject(*bl);
+    if (outside(a,b,c,d) || !area(a,b,c,d)) return;
+    int size=yardSize[material],clut=yardAddr[material];
+    textured(a,b,c,d,clut+32+first*((size>>8)*4),clut,(size&0xff00)|rows,depth,16+light);
+}
+/* Textured faces are ruled strips: A/B share one depth, D/C the other.
+   Crop in SOURCE rows, keeping left/right and winding even when A/B are
+   behind the eye. The fractional boundary row gets its own one-row command;
+   neither the photo nor its Gouraud edge is remapped onto a leftover fan. */
+static void sheet(Vertex a,Vertex b,Vertex c,Vertex d,int texture,int color) {
+    int h=yardSize[texture]&255,dz=c.z-a.z;
+    if (a.z<64 && c.z<64) return;
+    int light=texture>=PETAL?6+(color&31)/4:8;
+    int first=0,end=h;
+    Vertex da=d,cb=c,ab=a,bb=b;
+    if (a.z<64 || c.z<64) {
+        int num=(64-a.z)*h;
+        int row=num/dz,partial=num%dz;
+        Vertex left=cineNear(a,d),right=cineNear(b,c);
+        if (a.z<64) {
+            first=row+(partial!=0);
+            ab=partial?rowPoint(a,d,first,h):left;
+            bb=partial?rowPoint(b,c,first,h):right;
+            if (partial) sheetBand(&left,&right,&bb,&ab,texture,row,1,light);
+        } else {
+            end=row;
+            da=partial?rowPoint(a,d,end,h):left;
+            cb=partial?rowPoint(b,c,end,h):right;
+            if (partial) sheetBand(&da,&cb,&right,&left,texture,row,1,light);
+        }
+    }
+    if (end<=first) return;
+    /* Fixed material-space midpoint reduces affine swimming on long deck and
+       throat surfaces. It does not move or appear/disappear at a camera LOD. */
+    int mid=h/2;
+    if ((dz>=90 || dz<=-90) && first<mid && end>mid) {
+        Vertex l={(a.x+d.x)>>1,(a.y+d.y)>>1,(a.z+d.z)>>1};
+        Vertex r={(b.x+c.x)>>1,(b.y+c.y)>>1,(b.z+c.z)>>1};
+        sheetBand(&ab,&bb,&r,&l,texture,first,mid-first,light);
+        ab=l;bb=r;first=mid;
+    }
+    sheetBand(&ab,&bb,&cb,&da,texture,first,end-first,light);
+}
 static void cineQuad(Vertex a,Vertex b,Vertex c,Vertex d,int color,int texture) {
-    Vertex in[4],out[5],p[5];
-    int count=0,depth=0,xmin=32767,xmax=-32767,ymin=32767,ymax=-32767;
+    if (texture>=0) { sheet(a,b,c,d,texture,color); return; }
+    Vertex in[4],out[6],p[6];
+    int count=0;
+    int depth=cineClamp(160+(a.z+b.z+c.z+d.z)/8,1,510);
     in[0]=a; in[1]=b; in[2]=c; in[3]=d;
     for (int i=0;i<4;i++) {
         Vertex u=in[i],v=in[(i+1)&3];
         if (u.z>=64) out[count++]=u;
-        if ((u.z>=64)!=(v.z>=64)) out[count++]=cineNear(u,v);
+        if ((u.z<64 && v.z>64) || (u.z>64 && v.z<64))
+            out[count++]=cineNear(u,v);
     }
     if (count<3) return;
-    for (int i=0;i<count;i++) {
-        int inv=cineReciprocal(out[i].z);
-        int vx=out[i].x+camX,vy=out[i].y+camY;
-        int x=160+(((vx-(vy*camRoll>>8))*inv*120)>>15);
-        int y=105+(((vy+(vx*camRoll>>8))*inv*120)>>15);
-        if (x<xmin) xmin=x; if (x>xmax) xmax=x;
-        if (y<ymin) ymin=y; if (y>ymax) ymax=y;
-        p[i].x=cineClamp(x,-690,1010); p[i].y=cineClamp(y,-738,962);
-        p[i].z=out[i].z;
-        depth+=out[i].z;
-    }
-    if (xmax<0 || xmin>319 || ymax<0 || ymin>223) return;
-    depth=cineClamp(160+depth/(count*2),1,510);
+    for (int i=0;i<count;i++) p[i]=cineProject(out[i]);
     if (count==3) p[3]=p[2];
-    if (texture>=0) {
-        int clut=yardAddr[texture];
-        int light=texture>=PETAL?6+(color&31)/4:8;
-        textured(p[0],p[1],p[2],p[3],clut+32,clut,
-                 yardSize[texture],depth,16+light);
-    } else face(p[0],p[1],p[2],p[3],color,depth);
-    if (count==5) face(p[0],p[3],p[4],p[4],color,depth);
+    if (!outside(p[0],p[1],p[2],p[3]) && area(p[0],p[1],p[2],p[3])) {
+        face(p[0],p[1],p[2],p[3],color,depth);
+    }
+    for (int i=4;i<count;i++) if (area(p[0],p[i-1],p[i],p[i]))
+        face(p[0],p[i-1],p[i],p[i],color,depth);
 }
 static Vertex cinePoint(int x,int y,int z) {
     Vertex p={x,y,z}; return p;
@@ -507,10 +561,10 @@ static void slipSection(int z,unsigned tick,int section) {
     int metal=RGB(8,13,17),edge=RGB(13,21,24);
     for (int side=-1;side<=1;side+=2) {
         int inner=side*94,outer=side*180;
-        cineQuad(cinePoint(inner,42,z),cinePoint(inner,42,far),
-                 cinePoint(outer,42,far),cinePoint(outer,42,z),metal,DECK);
-        cineQuad(cinePoint(inner,42,z),cinePoint(inner,42,far),
-                 cinePoint(inner,64,far),cinePoint(inner,64,z),edge,GIRDER);
+        cineQuad(cinePoint(inner,42,far),cinePoint(outer,42,far),
+                 cinePoint(outer,42,z),cinePoint(inner,42,z),metal,DECK);
+        cineQuad(cinePoint(inner,42,far),cinePoint(inner,64,far),
+                 cinePoint(inner,64,z),cinePoint(inner,42,z),edge,GIRDER);
         /* Paired inset runway lamps and their substantial mounting feet. */
         for (int j=0;j<2;j++) {
             int lamp=z+24+j*62;
@@ -527,8 +581,8 @@ static void slipSection(int z,unsigned tick,int section) {
         /* Chamfered uprights have a side and a recessed longitudinal return. */
         cineQuad(cinePoint(side*112,-62,z),cinePoint(side*104,-54,z+12),
                  cinePoint(side*104,34,z+12),cinePoint(side*112,42,z),metal,-1);
-        cineQuad(cinePoint(side*104,-54,z+12),cinePoint(side*104,-54,far),
-                 cinePoint(side*104,34,far),cinePoint(side*104,34,z+12),
+        cineQuad(cinePoint(side*104,-54,far),cinePoint(side*104,34,far),
+                 cinePoint(side*104,34,z+12),cinePoint(side*104,-54,z+12),
                  RGB(5,9,13),GALLERY);
     }
     cineQuad(cinePoint(-122,-62,z),cinePoint(122,-62,z),
@@ -578,8 +632,8 @@ static void launchDeck(int z,int section,unsigned tick) {
     slipSection(z,tick,section);
     int far=z+150;
     for (int s=-1;s<=1;s+=2) {
-        cineQuad(cinePoint(0,45,z),cinePoint(0,45,far),
-                 cinePoint(s*94,45,far),cinePoint(s*94,45,z),RGB(6,9,11),DECK);
+        cineQuad(cinePoint(0,45,far),cinePoint(s*94,45,far),
+                 cinePoint(s*94,45,z),cinePoint(0,45,z),RGB(6,9,11),DECK);
         int rail=s*24;
         cineQuad(cinePoint(rail,44,z),cinePoint(rail,44,far),
                  cinePoint(rail+s*3,44,far),cinePoint(rail+s*3,44,z),
@@ -630,8 +684,12 @@ static void clad(const View *v,int material,Vertex a,Vertex b,Vertex c,Vertex d)
 }
 #define P(x,y,z) (Vertex){x,y,z}
 static View component(const View *v,int x,int y,int z) {
-    Vertex p=projectShip(v,x,y,z);View q=*v;
-    q.x=p.x;q.y=p.y;q.depthBias=p.z;return q;
+    int cross=x*v->sn+y*v->cs,up=z*256+y*v->bank;
+    View q=*v;
+    q.originX+=(x*v->cs-y*v->sn)*v->scale;
+    q.originY+=(cross-2*up)*v->scale;
+    q.originZ+=cross+up;
+    return q;
 }
 #include "court_yard.inc"
 #include "choir_yard.inc"
@@ -643,8 +701,8 @@ static void unionCarrier(int t,unsigned tick) {
     static const Rib tower[]={{-66,0,13,5,4},{-57,0,16,10,10},{-30,0,17,9,10},
         {-17,0,15,7,5},{-11,0,13,4,2}};
     static const Rib bridge[]={{-57,0,27,7,2},{-54,0,28,11,4},{-39,0,28,10,4},{-31,0,27,4,2}};
-    int yaw=29*256+t*6,scale=333-t*3/4;
-    View v={124-t/2,135-t/9,shipSin(yaw+2048),shipSin(yaw),scale,10,-280};
+    int yaw=29*256+t*6,scale=300-t/8;
+    View v={158-t/12,135-t/9,shipSin(yaw+2048),shipSin(yaw),scale,10,-280};
     hull(&v,keel,7,0,engine,ENGINE);
     hull(&v,tower,5,-14,engine,ENGINE); hull(&v,bridge,4,-14,glass[0],GLASS0);
     for (int s=-1;s<=1;s+=2) {
@@ -675,8 +733,8 @@ static void unionCarrier(int t,unsigned tick) {
         surface(&v,a,-3,26,a+3,-3,26,a+3,-3,28,a,-3,28,RGB(13,28,26));
     }
     int u=t*256/(SORTIE_FRAMES-SORTIE_CLEAR-1),e=u*u>>8;
-    int x=161+(97*u>>8),y=106-(60*u>>8)-shipSin(u*13)/15;
-    launchCraft(0,x,y,150+(268*e>>8),27*256+u*4,
+    int x=161+(65*u>>8),y=108-(34*u>>8)-shipSin(u*13)/15;
+    launchCraft(0,x,y,150+(178*e>>8),27*256+u*4,
                 -28+shipSin(u*23)/3,14+(u>>4),tick);
 }
 #undef P
@@ -719,7 +777,6 @@ void cinematic(int race,int scene,unsigned tick) {
     unsigned last=(scene?CINE_FRAMES:SORTIE_FRAMES)-1;
     if (tick>last) tick=last;
     hullArtInit();
-    for (int i=0;i<64;i++) cineZ[i]=0;
     if (!scene) {
         departure(race,(int)tick);
     } else {
@@ -731,10 +788,10 @@ void cinematic(int race,int scene,unsigned tick) {
             int z=170+i*155-(int)tick*3;
             if (z+30>=64) irisRing(z,i,tick);
         }
-        int x=117+sine[(tick/7)&31]/8+(int)tick/3;
-        int y=117-ascent/2+sine[(tick/9)&31]/32;
+        int x=117+shipSin((int)tick*256/7)/8+(int)tick/3;
+        int y=117-ascent/2+shipSin((int)tick*256/9)/32;
         int scale=430+(int)tick/2;
         drawShip(race,x,y,scale,24*256+(int)tick*256/21,
-                 sine[(tick/5+4)&31]/3,tick);
+                 shipSin((int)tick*256/5+1024)/3,tick);
     }
 }

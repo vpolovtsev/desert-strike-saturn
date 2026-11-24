@@ -100,16 +100,16 @@ static void belfry(const View *parent,int x,int y,int scale) {
     static const Uint16 dim[]={RGB(13,9,12),RGB(16,13,15),RGB(6,9,17),
         RGB(19,13,7),RGB(22,18,21),RGB(15,12,18),RGB(23,18,11)};
     View v=component(parent,x,y,4);
-    v.scale=(v.scale*scale)>>8;
     Vertex rings[2][8];
     for (int j=0;j<8;j++) {
         Vertex *q=rings[j&1],*p=rings[(j+1)&1];
-        for (int k=0;k<8;k++) q[k]=projectShip(&v,sine[(k*4+8)&31]*radius[j]/256,
-                                                    sine[k*4]*radius[j]/256,height[j]);
+        int rr=(radius[j]*scale+128)>>8,hh=(height[j]*scale+128)>>8;
+        for (int k=0;k<8;k++) q[k]=projectShip(&v,sine[(k*4+8)&31]*rr/256,
+                                               sine[k*4]*rr/256,hh);
         if (!j) continue;
         for (int k=0;k<8;k++) {
             int n=(k+1)&7;
-            if (!facing(p[k],p[n],q[k])) continue;
+            if (area(p[k],p[n],q[n],q[k])<=0) continue;
             int depth=260-(p[k].z+p[n].z+q[n].z+q[k].z)/8;
             face(p[k],p[n],q[n],q[k],k<3 || k==7?lit[j-1]:dim[j-1],depth);
             if (j==3) stroke(p[k].x,p[k].y,q[k].x,q[k].y,RGB(24,20,12),depth-1);
@@ -120,7 +120,7 @@ static void belfry(const View *parent,int x,int y,int scale) {
 static void courtCarrier(int t,unsigned tick) {
     /* A free-standing annulus: every face stops at the inner rim. */
     int yaw=29*256+t*4;
-    View v={132-t/8,138-t/30,shipSin(yaw+2048),shipSin(yaw),301-t/6,22,-280};
+    View v={157-t/20,125-t/30,shipSin(yaw+2048),shipSin(yaw),277-t/10,22,-280};
     static const Rib organ[]={{-101,0,-7,4,5},{-95,0,-6,9,9},{-72,0,-5,10,10},
         {-54,0,-4,9,10},{-30,0,-2,7,7},{-14,0,0,3,2}};
     for (int s=-1;s<=1;s+=2) {
@@ -173,7 +173,7 @@ static void courtCarrier(int t,unsigned tick) {
     }
     {
         int u=t*256/95, ease=u*u/256;
-        int x=125+(103*ease/256), y=126-(70*u/256);
+        int x=125+(103*ease/256), y=126-(54*u/256);
         launchCraft(1,x,y,135+180*ease/256,29*256+u*3,
                     -20-u/6,14+u/12,tick);
     }

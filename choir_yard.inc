@@ -5,11 +5,12 @@ static void choirThroatBand(int z,int rx,int ry,int width,int phase,int color) {
         int a=k*2, b=(k+1)*2;
         int ax=sine[(a+8)&31], ay=sine[a&31];
         int bx=sine[(b+8)&31], by=sine[b&31];
-        int wobble=shipSin(phase+k*410)/40;
+        int wa=shipSin(phase+k*410)/40;
+        int wb=shipSin(phase+((k+1)&15)*410)/40;
         cineQuad(P(ax*rx/256,ay*ry/256,z),
                  P(bx*rx/256,by*ry/256,z),
-                 P(bx*(rx+width+wobble)/256,by*(ry+width+wobble)/256,z),
-                 P(ax*(rx+width+wobble)/256,ay*(ry+width+wobble)/256,z),color,-1);
+                 P(bx*(rx+width+wb)/256,by*(ry+width+wb)/256,z),
+                 P(ax*(rx+width+wa)/256,ay*(ry+width+wa)/256,z),color,-1);
     }
 }
 
@@ -91,7 +92,7 @@ static void choirCarrier(int t,unsigned tick) {
         {72,0,2,15,13},{88,0,0,12,9}};
     static const Finish flesh={RGB(16,10,17),RGB(10,5,12),RGB(4,2,7),RGB(7,3,9)};
     int yaw=30*256+t*3;
-    View v={138-t/8,136-t/24,shipSin(yaw+2048),shipSin(yaw),266-t/6,16,-280};
+    View v={164-t/20,136-t/24,shipSin(yaw+2048),shipSin(yaw),250-t/10,16,-280};
     /* In the open ribcage the organ is dark; do not use the green courier
        skin on the mother vessel. For this loft use the authored flat finish. */
     static const Rib mantle[]={{-88,0,-2,11,7},{-66,0,1,18,12},{-40,0,4,25,16},
