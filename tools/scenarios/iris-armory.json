@@ -1,0 +1,7 @@
+[
+  {"wait_ms":14000,"capture":"boot"}, {"key":"START"}, {"key":"Z"}, {"wait_ms":280,"capture":"departure"}, {"wait_ms":560,"capture":"burn"}, {"key":"START"},
+  {"key":"DOWN"}, {"key":"START"}, {"key":"C"}, {"key":"LEFT","capture":"beacon-ram"}, {"key":"LEFT","capture":"patchwing"}, {"wait_ms":210,"capture":"patchwing-pose"}, {"key":"DOWN","capture":"patchwing-kit"}, {"key":"B"},
+  {"key":"X"}, {"key":"UP"}, {"key":"A","capture":"fire-control"}, {"key":"B"}, {"key":"C","capture":"shorter-cycle"}, {"key":"B"}, {"key":"Y"}, {"key":"UP"}, {"key":"A"},
+  {"key":"RIGHT"}, {"key":"R"}, {"key":"START"}, {"key":"C"}, {"key":"LEFT","capture":"prism-fang"}, {"key":"LEFT","capture":"chime-warden"}, {"key":"A"}, {"key":"LEFT"}, {"key":"A"}, {"key":"START"}, {"wait_ms":4100,"capture":"vault-shore"}, {"key":"Y"}, {"key":"UP"}, {"key":"A"},
+  {"key":"RIGHT"}, {"key":"R"}, {"key":"START"}, {"key":"X"}, {"key":"UP"}, {"key":"UP"}, {"key":"A","capture":"hull-mesh"}, {"key":"B"}, {"key":"C"}, {"key":"LEFT","capture":"rift-stag"}, {"key":"LEFT","capture":"nurse-moth"}, {"key":"A"}, {"key":"LEFT"}, {"key":"A"}, {"key":"Y"}, {"key":"DOWN"}, {"key":"A"}, {"key":"B"}, {"key":"START"}, {"wait_ms":4100,"capture":"fen-shore"}, {"key":"Y"}, {"key":"DOWN"}, {"key":"A","capture":"live-checkpoint"}
+]

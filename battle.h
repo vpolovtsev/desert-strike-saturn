@@ -3,6 +3,12 @@
 #define COLUMNS 4
 #define ROWS 5
 #define CAPACITY 20
+#define KINDS 5
+#define PULSE_PERIOD 240
+#define PULSE_WARNING 45
+#define PULSE_MIN_U 200
+#define PULSE_MAX_U 400
+#define PULSE_DAMAGE 3
 #define MAX_UNITS 40
 #define LENGTH 600
 #define WIDTH 80
@@ -30,15 +36,16 @@ typedef struct {
     Slot roster[2][CAPACITY];
     Vehicle field[2][MAX_UNITS];
     Defense fort[2][2];
+    int tech[2][2], seals[2];
 } Match;
 typedef struct {
     char *name, *ability;
     int cost, hp, power, range, delay, pace;
 } Unit;
 extern Match game;
-extern const Unit units[3][3];
+extern const Unit units[3][KINDS];
 extern const Point heading[8];
-extern const char *kitName[3][3], *kitInfo[3][3];
+extern const char *kitName[3][KINDS], *kitInfo[3][KINDS];
 extern char *factions[3], *locales[3];
 Point cell(int side, int c, int r);
 Point building(int side, int tier);
@@ -49,7 +56,7 @@ void operation(int race, int locale, int defender, int mission, int kinds, int k
 int outcome(void);
 int terrainAt(int locale, Point p);
 int unitCost(int race, int kind, int variant);
-typedef struct { short hull, shot, reach; } Ratings;
+typedef struct { short hull, shot, reach, cycle; } Ratings;
 Ratings ratings(int race, int kind, int variant);
 char *recruit(int side, int c, int r, int kind, int variant);
 char *refit(int side, int c, int r, int kind, int variant);

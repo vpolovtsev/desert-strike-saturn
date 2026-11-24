@@ -80,7 +80,7 @@ def kite(pose):
     return s
 
 
-def rig(pose):
+def rig(pose, stride=None):
     s = Scene()
     s.box((0, 0, 1.65), (1.55, 1.18, .95), DARK)
     s.box((.08, 0, 1.91), (1.45, 1.28, .45), ARMOR)
@@ -90,7 +90,7 @@ def rig(pose):
     for x in (-.58, .58):
         for y in (-.62, .62):
             # Alternating articulated legs, rather than flipping the whole sprite.
-            step = (0, .20, 0, -.20)[pose] * (1 if x*y > 0 else -1)
+            step = ((0, .20, 0, -.20)[pose] if stride is None else stride) * (1 if x*y > 0 else -1)
             hip = (x, y, 1.48)
             knee = (x + step, y * 1.45, .80 + abs(step)*.3)
             foot = (x + step*1.6, y * 1.65, .18)

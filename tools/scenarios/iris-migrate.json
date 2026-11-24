@@ -1,0 +1,3 @@
+[
+  {"wait_ms":14000,"key":"START","capture":"v1-pilot"}, {"key":"START","capture":"v1-chart"}, {"key":"B"}, {"key":"C"}, {"wait_ms":550,"capture":"v2-live"}, {"key":"Y"}, {"key":"DOWN"}, {"key":"A","capture":"v3-save"}, {"key":"B"}, {"key":"Y"}, {"key":"DOWN"}, {"key":"DOWN"}, {"key":"A","capture":"v3-live"}
+]

@@ -20,8 +20,8 @@ from pathlib import Path
 BLOCK = 64
 IMAGE_SIZE = 32768
 JOURNALS = {
-    "match": (0x44530002, ("DSSTRIKE_A", "DSSTRIKE_B")),
-    "pilot": (0x53470001, ("DSS_LOG_A", "DSS_LOG_B")),
+    "match": (0x44530003, ("DSSTRIKE_A", "DSSTRIKE_B")),
+    "pilot": (0x53470002, ("DSS_LOG_A", "DSS_LOG_B")),
 }
 EXTENSIONS = {".bkr", ".bcr", ".smpc"}
 
@@ -90,8 +90,9 @@ def inspect(image, journal):
             fail(f"missing generation {name}")
         positions, data = entries[name]
         stored_version, serial, stored_checksum = struct.unpack_from(">III", data)
-        if stored_version != version:
-            fail(f"{name}: version 0x{stored_version:08x}, expected 0x{version:08x}")
+        expected_size = {"match": (3208, 3232), "pilot": (7, 7)}[journal]
+        if stored_version not in (version-1, version) or len(data)-12 != expected_size[stored_version-version+1]:
+            fail(f"{name}: unknown payload or version 0x{stored_version:08x}")
         checksum = 2166136261 ^ stored_version
         for byte in data[12:]:
             checksum = ((checksum ^ byte) * 16777619) & 0xffffffff
@@ -99,8 +100,6 @@ def inspect(image, journal):
         if checksum != stored_checksum:
             fail(f"{name}: checksum mismatch; both generations must be valid")
         slots.append((name, serial, positions, len(data)))
-    if slots[0][3] != slots[1][3]:
-        fail("generation sizes differ")
     delta = (slots[0][1] - slots[1][1]) & 0xffffffff
     if delta in (0, 0x80000000):
         fail("generation serial ordering is ambiguous")

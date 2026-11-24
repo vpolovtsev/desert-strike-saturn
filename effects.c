@@ -10,6 +10,7 @@ static Particle particles[LIMIT];
 static int nextSlot;
 static unsigned seed = 42;
 static short hp[2][MAX_UNITS], wall[2][2], base[2];
+static unsigned char previousShield[2][MAX_UNITS];
 static Point previousPosition[2][MAX_UNITS];
 static int oldCount[2], oldWave;
 static int randomPart(int max) {
@@ -17,6 +18,10 @@ static int randomPart(int max) {
     return (seed >> 16) % max;
 }
 void effectsInit(void) {
+    static int resident;
+    for (int i=0;i<LIMIT;i++) particles[i].ttl=0;
+    if (resident) return;
+    resident=1;
     volatile Uint16 *out = (volatile Uint16 *)(SpriteVRAM + FX_BASE);
     for (int k = 0; k < 5; k++)
         for (int y = -8; y < 8; y++)
@@ -35,8 +40,6 @@ void effectsInit(void) {
                     c = RGB(31, 27, 15);
                 *out++ = c;
             }
-    for (int i = 0; i < LIMIT; i++)
-        particles[i].ttl = 0;
 }
 static void emit(Point p, int z, int kind, int life, int start, int end, int scatter) {
     Particle *q = &particles[nextSlot];
@@ -66,6 +69,7 @@ void effectsBefore(void) {
         oldCount[s] = game.count[s];
         for (int i = 0; i < game.count[s]; i++) {
             hp[s][i] = game.field[s][i].hp;
+            previousShield[s][i]=game.field[s][i].shield;
             previousPosition[s][i] = game.field[s][i].position;
         }
         for (int t = 0; t < 2; t++)
@@ -79,12 +83,21 @@ void effectsAfter(void) {
             Vehicle *v = &game.field[s][i];
             if (hp[s][i] <= 0)
                 continue;
+            if (oldWave==game.wave && v->hp>0) {
+                if (v->hp>hp[s][i]) {
+                    emit(v->position,12,game.race[s]==2?SPORE:SPARK,12,7,2,2);
+                } else if (v->shield>previousShield[s][i])
+                    emit(v->position,9,PLASMA,10,10,2,0);
+            }
             if (oldWave != game.wave || v->hp <= 0)
                 burst(previousPosition[s][i], game.race[s], 0);
             else if (v->flash == 6) {
                 Point p = v->position, aim = v->aim;
                 if (p.u >= camera-130 && p.u <= camera+130) shot[s] = 1;
-                if (game.race[s] == 0) {
+                if (v->kind==3) {
+                    emit(p,14,game.race[s]==0?SPARK:game.race[s]==1?PLASMA:SPORE,10,4,13,0);
+                    emit(aim,5,SPARK,6,3,6,3);
+                } else if (game.race[s] == 0) {
                     if (v->kind == 0) {
                         emit(p, 8, PLASMA, 6, 5, 2, 1);
                         emit(aim, 6, SPARK, 8, 3, 8, 2);

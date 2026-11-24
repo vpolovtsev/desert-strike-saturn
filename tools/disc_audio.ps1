@@ -1,5 +1,6 @@
 $ErrorActionPreference='Stop'
-$tracks=@('02-last-light','03-copperline','04-procession','05-the-marrow','06-standard-raised','07-the-long-dark')
+# build.cmd remains usable without the optional development harness.
+$tracks=@('02-last-light','03-copperline','04-procession','05-the-marrow','06-standard-raised','07-the-long-dark','08-event-horizon')
 $cue=@('FILE "game.iso" BINARY','  TRACK 01 MODE1/2048','    INDEX 01 00:00:00')
 foreach($track in $tracks){
     $filename="$track.wav"

@@ -66,7 +66,7 @@ def sphere(cx,cy,r,base,mode,seed):
             rim=(1-z)**3 * (.6+.4*light)
             p[x,y]=rgb([k*f*(.11+light*.94)+rim*(k*.52+36)+ambient for k,ambient in zip(base,(3,7,15))])
 
-# Five distinct destinations; the approach below them shows the curvature of home.
+# Eight destinations; the approach below them shows the curvature of home.
 sphere(40,439,270,(56,123,149),'rock',21)
 sphere(64,84,15,(231,135,67),'rock',3)
 sphere(159,63,17,(131,194,215),'gas',11)
@@ -83,6 +83,23 @@ def rings(front):
             pts.append((264+a*.957+b*.29,73-a*.29+b*.957))
         d.line(pts,fill=rgb([l*k for k in (175,192,148)]))
 rings(False); sphere(264,73,21,(130,194,143),'gas',9); rings(True)
+
+# A broken freighter, a bright relay station, and a rust-red outpost.
+# Their silhouettes stay within the route-clearance radii in sector.c.
+d.polygon([(34,124),(39,119),(48,120),(53,124),(50,129),(42,131),(38,128)],
+          fill=(58,68,73), outline=(142,155,151))
+d.line([(37,124),(48,126),(51,124)], fill=(218,171,102), width=2)
+d.line([(42,119),(40,115)], fill=(154,164,161), width=2)
+d.line([(45,127),(48,132)], fill=(99,113,117), width=2)
+d.ellipse((198,69,208,79), fill=(68,114,128), outline=(164,220,222))
+d.polygon([(203,63),(205,70),(203,74),(201,70)], fill=(157,209,215))
+d.polygon([(203,85),(205,78),(203,74),(201,78)], fill=(94,167,178))
+d.line((193,74,213,74), fill=(166,213,209), width=2)
+d.rectangle((201,72,205,76), fill=(243,222,151))
+sphere(286,121,8,(210,102,76),'rock',17)
+d.line((277,117,282,119), fill=(173,184,173), width=2)
+d.line((290,124,295,127), fill=(116,131,134), width=2)
+d.ellipse((283,118,286,121), fill=(250,199,124))
 
 # Fixed palette, simple per-scanline packets, directly expandable into strided VDP2 VRAM.
 q=im.quantize(colors=144,method=Image.Quantize.MEDIANCUT,dither=Image.Dither.NONE)

@@ -1,4 +1,4 @@
-#include "display.h"
+#include "chassis_art.h"
 
 /* Reconstruct the static panel beneath a dirty character instead of keeping
    a full-screen shadow bitmap in work RAM. */
@@ -7,7 +7,7 @@ static Panel drawn[16];
 static int panels, portraitKey = -1;
 static unsigned char letters[28][40];
 static volatile Uint16 *const hud = (volatile Uint16 *)VDP2_VRAM_B0;
-extern const Uint16 unitFrames[];
+static int radarFresh, cardPose = -1;
 
 /* Original squared-off 5x7 cockpit lettering. Each row is a five-bit mask. */
 static const char alphabet[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 >/<+-:.,!?";
@@ -71,6 +71,7 @@ static Uint16 background(int x, int y) {
     return color;
 }
 void clearText(void) {
+    radarFresh = 1;
     panels = 0;
     portraitKey = -1;
     slBitMapNbg0(COL_TYPE_32768, BM_512x256, (void *)VDP2_VRAM_B0);
@@ -132,14 +133,15 @@ void meter(int x, int y, int w, int value, int max, int color) {
             pixel(x + i, y + j, i % 6 == 5 ? RGB(4, 6, 7) : i < filled ? color : RGB(9, 10, 12));
 }
 void portrait(int race, int kind) {
-    int key = race * 3 + kind;
+    int key = chassisIndex(race,kind);
     if (portraitKey == key)
         return;
     portraitKey = key;
-    const Uint16 *src = unitFrames + (race * 3 + kind) * 4 * 48 * 40;
+    const Uint16 *clut = chassisPalette(race,kind);
+    const unsigned char *src = (const unsigned char *)(clut + 16);
     for (int y = 0; y < 32; y++)
         for (int x = 0; x < 39; x++) {
-            Uint16 c = src[(y * 40 / 32) * 48 + x * 48 / 39];
+            Uint16 c = chassisPixel(clut,src,(y * 40 / 32) * 48 + x * 48 / 39);
             if (!c)
                 c = (x == 0 || y == 0 || x == 38 || y == 31)
                         ? accent[race]
@@ -147,65 +149,72 @@ void portrait(int race, int kind) {
             pixel(5 + x, 169 + y, c);
         }
 }
-void armoryCard(int race, int kind, int variant) {
-    int key = 16 + (race*3 + kind)*2 + variant;
-    if (key == portraitKey) return;
+void armoryCard(int race, int kind, int variant, int pose) {
+    int key = 16 + chassisIndex(race,kind)*2 + variant;
+    int changed = key != portraitKey;
+    if (!changed && cardPose == pose) return;
     portraitKey = key;
+    cardPose = pose;
     int ink = accent[race];
-    const Uint16 *src = unitFrames + ((race*3+kind)*4 + (variant ? 3 : 0))*48*40;
-    /* Copy each scanline twice: the magnified, native-pixel specimen is
-       drawn only when the selected loadout changes, not every video frame. */
+    const Uint16 *clut = chassisPalette(race,kind);
+    const unsigned char *src = (const unsigned char *)(clut + 16) + pose*FRAME_BYTES;
+    /* Each CLUT pixel fills a 2x2 block. Skip unchanged animation ticks. */
     for (int y=0;y<40;y++) {
         volatile Uint16 *out = hud + (39+y*2)*512 + 16;
         for (int x=0;x<48;x++) {
-            int c=*src++;
+            int c=chassisPixel(clut,src,48*y+x);
             if (!c) c=(x%8==0 || y%8==0) ? RGB(6,11,13) : RGB(3,6,9);
             out[0]=out[1]=out[512]=out[513]=c;
             out += 2;
         }
     }
+    if (!changed) return;
     Ratings r=ratings(race,kind,variant);
-    int val[]={r.hull,r.shot,r.reach}, max[]={21,8,54};
-    char *label[]={"HULL","SHOT","REACH"};
-    for (int i=0;i<3;i++) {
-        int y=6+i*3;
+    int cycle=r.cycle-2*game.tech[0][1];
+    int val[]={r.hull+2*game.tech[0][0],r.shot,r.reach,cycle<6?6:cycle};
+    static const unsigned char max[]={26,8,54,50}, rows[]={5,8,11,13};
+    static char *const label[]={"HULL","SHOT","REACH","CYCLE"};
+    for (int i=0;i<4;i++) {
+        int y=rows[i];
         lineText(17,y,label[i]);
         number(34,y,val[i]);
         meter(138,y*8+10,155,val[i],max[i],ink);
     }
 }
+/* A column bit mask is cheaper than rewriting 1,914 VDP2 words every frame.
+   Separate masks preserve overlapping blips when either side moves away. */
 void radar(void) {
-    const int x = 247, y = 170, w = 66, h = 29;
-    solid(x, y, w, h, RGB(2, 7, 7), 0);
-    for (int i = 0; i < w; i += 8)
-        solid(x + i, y, 1, h, RGB(4, 10, 10), 0);
-    for (int i = 0; i < h; i += 7)
-        solid(x, y + i, w, 1, RGB(4, 10, 10), 0);
-    int left = (camera - 82) * w / LENGTH, right = (camera + 82) * w / LENGTH;
-    if (left < 0) left = 0;
-    if (left >= w) left = w - 1;
-    if (right < 0) right = 0;
-    if (right >= w) right = w - 1;
-    solid(x + left, y, right - left, 1, RGB(18, 23, 19), 0);
-    solid(x + left, y + h - 1, right - left, 1, RGB(18, 23, 19), 0);
-    solid(x + left, y, 1, h, RGB(18, 23, 19), 0);
-    solid(x + right, y, 1, h, RGB(18, 23, 19), 0);
-    for (int s = 0; s < 2; s++) {
-        Uint16 c = s ? RGB(31, 9, 6) : RGB(9, 29, 21);
-        solid(x + (s ? w - 4 : 1), y + 12, 3, 5, c, 0);
-        for (int i = 0; i < game.count[s]; i++) {
-            Vehicle *v = &game.field[s][i];
-            if (v->hp > 0) {
-                int u = v->position.u * (w - 2) / LENGTH;
-                int vpos = v->position.v * (h - 2) / WIDTH;
-                if (u < 0) u = 0;
-                if (u > w - 2) u = w - 2;
-                if (vpos < 0) vpos = 0;
-                if (vpos > h - 2) vpos = h - 2;
-                solid(x + u, y + vpos, 2, 2, c, 0);
-            }
+    enum { W=66, H=29 };
+    static Uint32 last[3][W];
+    Uint32 mask[2][W] = {{0}};
+    int left=(camera-82)*W/LENGTH, right=(camera+82)*W/LENGTH;
+    if (left<0) left=0;
+    if (right>=W) right=W-1;
+    for (int s=0;s<2;s++) {
+        int gate=s?W-4:1;
+        mask[s][gate]=mask[s][gate+1]=mask[s][gate+2]=31u<<12;
+        for (int i=0;i<game.count[s];i++) {
+            Vehicle *v=&game.field[s][i];
+            if (v->hp<=0) continue;
+            int x=v->position.u*(W-2)/LENGTH, y=v->position.v*(H-2)/WIDTH;
+            if (x<0) x=0; else if (x>W-2) x=W-2;
+            if (y<0) y=0; else if (y>H-2) y=H-2;
+            Uint32 bits=3u<<y;
+            mask[s][x]|=bits; mask[s][x+1]|=bits;
         }
     }
+    const Uint32 all=(1u<<H)-1;
+    for (int x=0;x<W;x++) {
+        Uint32 a=mask[0][x], b=mask[1][x];
+        Uint32 view=(x==left || x==right) ? all : x>left && x<right ? (1u<<(H-1))|1u : 0;
+        Uint32 dirty=radarFresh ? all : (a^last[0][x])|(b^last[1][x])|(view^last[2][x]);
+        last[0][x]=a; last[1][x]=b; last[2][x]=view;
+        for (int y=0;dirty;y++,dirty>>=1,a>>=1,b>>=1,view>>=1) if (dirty & 1u) {
+            hud[(170+y)*512+247+x]=(b&1)?RGB(31,9,6):(a&1)?RGB(9,29,21):
+                (view&1)?RGB(18,23,19):(!(x&7) || y%7==0)?RGB(4,10,10):RGB(2,7,7);
+        }
+    }
+    radarFresh=0;
 }
 void commandKeys(int engaged) {
     static const char *labels[2][4] = {{"A BUY", "B TYPE", "X WORKS", "START GO"},

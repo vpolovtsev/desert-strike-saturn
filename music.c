@@ -130,7 +130,7 @@ void musicTick(void) {
     CDC_PLY_ETYPE(&play) = CDC_PTYPE_TNO;
     CDC_PLY_ETNO(&play) = track;
     CDC_PLY_EIDX(&play) = 0;
-    CDC_PLY_PMODE(&play) = requested < 4 ? 15 : 0;
+    CDC_PLY_PMODE(&play) = requested < 4 || requested == 6 ? 15 : 0;
     if (CDC_CdPlay(&play) == 0)
         playing = requested;
     else

@@ -16,7 +16,7 @@ extern const Uint16 accent[3];
 Point project(int u, int v, int z);
 int depthAt(Point p);
 void portrait(int race, int kind);
-void armoryCard(int race, int kind, int variant);
+void armoryCard(int race, int kind, int variant, int pose);
 void radar(void);
 void effectsInit(void);
 void effectsBefore(void);

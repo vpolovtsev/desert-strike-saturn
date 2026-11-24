@@ -7,11 +7,9 @@ _pictures:
     .incbin "assets/vault.pic"
     .incbin "assets/fen.pic"
     .align 2
-    .global _unitFrames
-_unitFrames:
-    .incbin "assets/union.spr"
-    .incbin "assets/court.spr"
-    .incbin "assets/choir.spr"
+    .global _wingFrames
+_wingFrames:
+    .incbin "assets/wing-frames.bin"
     .align 2
     .global _buildings
 _buildings:
@@ -32,3 +30,15 @@ _meridianTurns:
     .global _biomeProps
 _biomeProps:
     .incbin "assets/biome-props.bin"
+    .align 2
+    .global _slipwayPlate
+_slipwayPlate:
+    .incbin "assets/slipway.lz"
+    .align 2
+    .global _irisPlate
+_irisPlate:
+    .incbin "assets/iris.lz"
+    .align 2
+    .global _fieldLandmarks
+_fieldLandmarks:
+    .incbin "assets/landmarks.bin"

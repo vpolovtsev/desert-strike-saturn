@@ -1,6 +1,4 @@
-#include "display.h"
-
-#define TEX_BASE 0x40000
+#include "chassis_art.h"
 #define BASE_ART 0x6a000
 #define ROAD_ART 0x76000
 /* The two gaps straddling effects/ground hold 36 four-bit directional frames.
@@ -15,9 +13,35 @@
 extern const Uint16 biomeProps[];
 extern const Uint16 meridianTurns[];
 extern const Uint16 buildings[], roads[];
-#define FRAME_PIXELS (48 * 40)
-extern const Uint16 unitFrames[];
+#define LANDMARK_BASE 0x5c400
+#define LANDMARK_BYTES (32+2*80*64/2)
+extern const Uint16 fieldLandmarks[];
+typedef char ChassisVramBounds[(CHASSIS_VRAM+3*KINDS*CHASSIS_BYTES<=LANDMARK_BASE &&
+                                LANDMARK_BASE+3*LANDMARK_BYTES<=TURN_A) ? 1 : -1];
 extern const unsigned char pictures[];
+extern const unsigned char slipwayPlate[], irisPlate[];
+static void orbitalPlate(const unsigned char *data) {
+    const Uint16 *colors=(const Uint16 *)data;
+    const unsigned char *p=data+512;
+    volatile Uint16 *base=(volatile Uint16 *)VDP2_VRAM_A0;
+    for (int y=0;y<224;y++) {
+        volatile Uint16 *dst=base+y*512;
+        for (int x=0;x<320;) {
+            int code=*p++, n=(code&127)+(code&128 ? 3 : 1);
+            if (code&128) {
+                int off=(p[0]<<8)|p[1], from=y*320+x-off;
+                p+=2;
+                volatile Uint16 *src=base+(from/320)*512+from%320;
+                int left=320-from%320;
+                for (int i=0;i<n;i++) {
+                    *dst++=*src++;
+                    if (!--left) { src+=192; left=320; }
+                }
+            } else for (int i=0;i<n;i++) *dst++=colors[*p++];
+            x+=n;
+        }
+    }
+}
 extern void sectorBackdrop(void);
 const Uint16 accent[] = {RGB(30, 18, 7), RGB(13, 26, 30), RGB(16, 27, 10)};
 static const Uint16 ground[] = {RGB(19, 11, 7), RGB(10, 11, 17), RGB(9, 15, 12)};
@@ -43,6 +67,10 @@ void art(int id) {
     slScrAutoDisp(NBG0ON | NBG1ON);
     if (id == 4) {
         sectorBackdrop();
+        return;
+    }
+    if (id>=5) {
+        orbitalPlate(id==5 ? slipwayPlate : irisPlate);
         return;
     }
     const unsigned char *paletteBytes = pictures + id * (512 + 320 * 224),
@@ -126,9 +154,11 @@ void paintUnits(void) {
     for (int i = 0; i < 3 * PROP_BYTES / 2; i++) v[i] = *prop++;
     v = (volatile Uint16 *)(SpriteVRAM + PROP_B);
     for (int i = 0; i < 3 * PROP_BYTES / 2; i++) v[i] = *prop++;
-    v = (volatile Uint16 *)(SpriteVRAM + TEX_BASE);
-    for (int i = 0; i < 9 * 4 * FRAME_PIXELS; i++)
-        v[i] = unitFrames[i];
+    v = (volatile Uint16 *)(SpriteVRAM + CHASSIS_VRAM);
+    for (int i = 0; i < 3*KINDS*CHASSIS_BYTES/2; i++)
+        v[i] = wingFrames[i];
+    v=(volatile Uint16 *)(SpriteVRAM+LANDMARK_BASE);
+    for (int i=0;i<3*LANDMARK_BYTES/2;i++) v[i]=fieldLandmarks[i];
     v = (volatile Uint16 *)(SpriteVRAM + BASE_ART);
     for (int i = 0; i < 9 * 56 * 48; i++)
         v[i] = buildings[i];
@@ -159,28 +189,27 @@ static void drawVehicle(int s, int i) {
     tile(pos.u - 4, pos.v + 4, 7, 2, 0, s ? RGB(31, 9, 8) : RGB(7, 28, 23), 460);
     if (v->variant)
         tile(pos.u + 3, pos.v + 4, 3, 2, 1, RGB(31, 22, 6), 459);
-    int pose = 0;
-    if (v->flash)
-        pose = 3;
-    else if (game.fighting && !v->cooldown)
-        pose = 1 + ((game.tick / 8 + i) & 1);
-    int index = (race * 3 + k) * 4 + pose;
+    static const unsigned char stride[8] = {1,2,3,4,5,4,3,2};
+    int pose = v->flash ? (v->flash >= 4 ? 6 : 7)
+               : game.fighting && !v->cooldown ? stride[((game.tick >> 2) + i) & 7] : 0;
+    int addr = CHASSIS_VRAM + chassisIndex(race,k)*CHASSIS_BYTES;
     SPRITE sprite = {0};
     Point facing = heading[v->facing];
     sprite.CTRL = (facing.u - facing.v < 0 || (facing.u == facing.v && s)) ? 0x10 : 0;
-    sprite.PMOD = 0xa8;
+    sprite.PMOD = 0x88;
+    sprite.COLR = addr/8;
     sprite.SIZE = (6 << 8) | 40;
-    sprite.SRCA = (TEX_BASE + index * FRAME_PIXELS * 2) / 8;
-    if (!race) {
+    sprite.SRCA = (addr + 32 + pose*FRAME_BYTES)/8;
+    if (!race && k < 3) {
         /* Meridian is rendered from the model's actual bearing rather than
            making a head-on advance look like a sideways slide. */
         static const signed char angle[8] = {-1,0,-1,1,1,2,1,-1};
         int a = angle[v->facing];
         if (a >= 0) {
             int addr = a == 2 ? TURN_B : TURN_A + a*12*TURN_BYTES;
-            sprite.PMOD = 0x88;
+            static const unsigned char turnPose[8] = {0,1,1,2,2,1,3,0};
             sprite.COLR = (TURN_PALETTE + k*32)/8;
-            sprite.SRCA = (addr + (4*k+pose)*TURN_BYTES)/8;
+            sprite.SRCA = (addr + (4*k+turnPose[pose])*TURN_BYTES)/8;
         }
     }
     sprite.XA = p.u - 160 - 24;
@@ -293,10 +322,10 @@ static void basinPatch(int u, int band, int side, int loc) {
     sprite.XB = q.u - 160; sprite.YB = q.v - 112;
     sprite.XC = r.u - 160; sprite.YC = r.v - 112;
     sprite.XD = s.u - 160; sprite.YD = s.v - 112;
-    slSetSprite(&sprite, (510 + band) * 65536);
+    slSetSprite(&sprite, (506 + band) * 65536);
     if (side && band == 2)
         quad(s, r, project(u + 40, c, z[3] - 16),
-             project(u, d, z[3] - 16), shade[loc], 515);
+             project(u, d, z[3] - 16), shade[loc], 510);
 }
 
 static void basinProp(int u, int side, int loc) {
@@ -322,6 +351,34 @@ static void basinProp(int u, int side, int loc) {
     slSetSprite(&sprite, depthAt(pos) * 65536);
 }
 
+/* Shore installations are scenery, not targets. Keep the road-side sightline
+   clear, including when the camera follows the leading vehicle. */
+static void installation(int u,int loc) {
+    Point pos={u,-21}, p=project(u,-21,0);
+    if (p.u < -40 || p.u > 360 || p.v < 16 || p.v > 265) return;
+    int addr=LANDMARK_BASE+loc*LANDMARK_BYTES;
+    int pose=(game.tick>>4)&1;
+    SPRITE spr={0};
+    spr.PMOD=0x88; spr.SIZE=(10<<8)|64;
+    spr.SRCA=(addr+32+pose*2560)/8; spr.COLR=addr/8;
+    spr.XA=p.u-160-40; spr.YA=p.v-112-56;
+    slSetSprite(&spr,depthAt(pos)*65536);
+}
+static void irisGrid(int u) {
+    if (u<PULSE_MIN_U || u>=PULSE_MAX_U) return;
+    int t=game.tick%PULSE_PERIOD;
+    int impact=game.fighting && game.tick>=PULSE_PERIOD && t<14;
+    int warn=game.fighting && t>=PULSE_PERIOD-PULSE_WARNING;
+    Uint16 ink=impact ? RGB(31,28,16) : warn && ((t>>2)&1) ? RGB(31,16,4) : RGB(19,8,7);
+    tile(u,1,38,2,1,ink,479);
+    tile(u,WIDTH-3,38,2,1,ink,479);
+    if (u==PULSE_MIN_U || u+40==PULSE_MAX_U)
+        tile(u==PULSE_MIN_U?u:u+38,1,2,WIDTH-2,1,ink,478);
+    if (warn || impact) {
+        int scan=impact ? t*3 : (t&15)*2;
+        tile(u+scan,3,2,WIDTH-6,1,ink,480);
+    }
+}
 static void relay(void) {
     Point p = relaySite(game.locale);
     if (!visible(p)) return;
@@ -354,7 +411,9 @@ void arena(int column, int row, int planning) {
         slab(u, 0, 40, WIDTH, 5, -5, ground[loc], shade[loc], shade[loc], 494);
         road(u, 0, WIDTH, loc, 490);
         terrainDetail(u, loc);
+        if (game.mission==7) irisGrid(u);
     }
+    installation(157,loc); installation(344,loc); installation(518,loc);
     relay();
     if (planning && camera < 290) {
         for (int c = 0; c < COLUMNS; c++)

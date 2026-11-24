@@ -140,7 +140,7 @@ static void setupAndTerrain(void) {
     refit(0, 0, 0, 0, 0);
     assert(game.credits[0] == credits);
     for (int race = 0; race < 3; race++)
-        for (int k = 0; k < 3; k++) {
+        for (int k = 0; k < KINDS; k++) {
             assert(unitCost(race, k, 1) > unitCost(race, k, 0));
             assert(kitName[race][k] && kitInfo[race][k]);
         }
@@ -296,12 +296,12 @@ static void overtime(void) {
 }
 static void denseFullSkirmish(void) {
     for (int race = 0; race < 3; race++) {
-        operation(race, race, race, -1, 3, 7);
+        operation(race, race, race, -1, KINDS, 31);
         for (int s = 0; s < 2; s++) {
             game.credits[s] = 1000;
             for (int n = 0; n < CAPACITY; n++)
                 if (!occupied(s, n % COLUMNS, n / COLUMNS))
-                    recruit(s, n % COLUMNS, n / COLUMNS, 0, 0);
+                    recruit(s, n % COLUMNS, n / COLUMNS, n % KINDS, n & 1);
             assert(game.slots[s] == CAPACITY);
         }
         game.wave = 12;
@@ -318,19 +318,23 @@ static void denseFullSkirmish(void) {
 static void fullOperations(void) {
     for (int route = 0; route < 2; route++)
       for (int race = 0; race < 3; race++) {
-        static const int itinerary[] = {0, 3, 1, 4, 2};
-        static const int story[] = {0, 1, 2};
+        static const int itinerary[] = {0, 3, 1, 4, 2, 5, 6, 7};
+        static const int story[] = {0, 1, 2, 5, 7};
         logbook.cleared[race] = 0;
-        for (int stop = 0; stop < (route ? 3 : 5); stop++) {
+        for (int stop = 0; stop < (route ? 5 : 8); stop++) {
             int mission = route ? story[stop] : itinerary[stop];
             assert(portOpen(race, mission));
             operation(race, theaterFor(race, mission), defenderFor(race, mission),
                       mission, rosterKinds(race), rosterKits(race));
             for (int wave = 0; wave < 48 && !outcome(); wave++) {
+                if (race == 2 && mission == 7 && game.tech[0][0] < 2)
+                    improve(0, 3);
                 for (int n = 0; n < CAPACITY; n++) {
                     int c = n % COLUMNS, r = n / COLUMNS;
                     if (!occupied(0, c, r)) {
-                        int k = mission == 4 ? 0 : race == 2 && mission == 2 ? n % 3 : (n + wave) % game.kinds;
+                        int k = mission == 4 ? 0 :
+                                race == 2 && mission == 7 ? 1 :
+                                race == 2 && mission == 2 ? n % 3 : (n + wave) % game.kinds;
                         int variant = mission != 4 && !(race == 2 && mission == 2) &&
                                       (game.kits & (1 << k)) && (n & 1);
                         recruit(0, c, r, k, variant);
@@ -358,8 +362,142 @@ static void fullOperations(void) {
         }
     }
 }
+/* Both routes to Black Iris: support kits may be entirely unlicensed. */
+static void choirFlagship(void) {
+    for (int kits = 0; kits <= 31; kits += 31) {
+        operation(2, theaterFor(2, 7), defenderFor(2, 7), 7, KINDS, kits);
+        assert(game.base[1] == 48);
+        for (int wave = 0; wave < 20 && !outcome(); wave++) {
+            if (game.tech[0][0] < 2) improve(0, 3);
+            for (int n = 0; n < CAPACITY; n++)
+                if (!occupied(0, n % COLUMNS, n / COLUMNS))
+                    recruit(0, n % COLUMNS, n / COLUMNS, 1, kits && (n & 1));
+            tickWave();
+        }
+        assert(outcome() == 1 && game.base[1] <= 0);
+    }
+}
+/* Isolated volleys exercise actual effects, including copied-match continuation. */
+static void expansionCombat(void) {
+    for (int race = 0; race < 3; race++) {
+        for (int variant = 0; variant < 2; variant++) {
+            operation(race, 0, 0, -1, KINDS, 31);
+            game.count[0] = 3; game.count[1] = 1;
+            for (int i = 0; i < 3; i++) {
+                Vehicle *v = &game.field[0][i];
+                memset(v, 0, sizeof(*v));
+                v->kind = i ? 1 : 3; v->variant = i ? 0 : variant;
+                v->position.u = 280; v->position.v = 40 + i;
+                v->hp = i ? 2 : units[race][3].hp;
+                v->cooldown = i ? 100 : 0;
+            }
+            Vehicle *enemy = &game.field[1][0];
+            memset(enemy, 0, sizeof(*enemy));
+            enemy->position.u = 290; enemy->position.v = 40;
+            enemy->hp = 100; enemy->cooldown = 100;
+            game.fighting = 1;
+            Match saved = game;
+            battle();
+            Match expected = game;
+            if (race == 0) {
+                assert(game.field[0][1].hp == 2 + 3 + 2 * variant);
+                assert(game.field[0][2].hp == 2);
+            } else if (race == 1) {
+                assert(game.field[0][1].shield == 2 + variant);
+                assert(game.field[0][2].shield == 2 + variant);
+            } else {
+                assert(game.field[0][1].hp == 3 + variant);
+                assert(game.field[0][2].hp == 3 + variant);
+            }
+            game = saved; battle();
+            assert(!memcmp(&game, &expected, sizeof(game)));
+        }
+    }
+    for (int race = 0; race < 3; race++) {
+        int hit[2];
+        for (int special = 0; special < 2; special++) {
+            operation(race, 1, 0, -1, KINDS, 31);
+            game.count[0] = game.count[1] = 1;
+            Vehicle *a = &game.field[0][0], *b = &game.field[1][0];
+            memset(a, 0, sizeof(*a)); memset(b, 0, sizeof(*b));
+            a->kind = 4; a->hp = 100; a->position.u = 280; a->position.v = 40;
+            a->volleys = race == 2 && special ? 2 : 0;
+            b->hp = 100; b->position.u = 290; b->position.v = 40; b->cooldown = 100;
+            if (race == 1 && special) b->shield = 1;
+            if (race == 0) {
+                game.count[1] = 0;
+                a->position = building(1, 0);
+                a->volleys = special ? 3 : 0;
+                int hp = game.fort[1][0].hp;
+                game.fighting = 1; battle();
+                hit[special] = hp - game.fort[1][0].hp;
+            } else {
+                game.fighting = 1; battle();
+                hit[special] = 100 - b->hp;
+            }
+        }
+        assert(hit[1] > hit[0]);
+    }
+}
+static void expansionWorksAndGoals(void) {
+    operation(0, 0, 1, 5, KINDS, 31);
+    game.credits[0] = 100;
+    int hp = game.field[0][0].hp;
+    improve(0, 3); improve(0, 3);
+    assert(game.tech[0][0] == 2 && game.field[0][0].hp == hp + 4);
+    improve(0, 3); assert(game.tech[0][0] == 2);
+    improve(0, 4); improve(0, 4);
+    assert(game.tech[0][1] == 2);
+    game.count[0] = game.count[1] = 1;
+    game.field[0][0].kind = 1; game.field[0][0].variant = 0;
+    game.field[0][0].position.u = 280; game.field[0][0].position.v = 40;
+    game.field[1][0].position.u = 290; game.field[1][0].position.v = 40;
+    game.field[0][0].cooldown = 0; game.field[1][0].cooldown = 100;
+    game.field[0][0].hp = game.field[1][0].hp = 100;
+    game.fighting = 1; battle();
+    assert(game.field[0][0].cooldown == units[0][1].delay - 4);
+    game.fighting = 0;
+    game.count[0] = game.count[1] = 1;
+    game.field[0][0].position = relaySite(0);
+    game.field[1][0].position.u = 500;
+    game.field[0][0].cooldown = game.field[1][0].cooldown = 100;
+    game.fighting = 1;
+    for (int i = 0; i < 30; i++) { game.field[0][0].position = relaySite(0); battle(); }
+    assert(game.seals[0] == 1 && !outcome());
+    for (int i = 0; i < 30; i++) { game.field[0][0].position = relaySite(0); battle(); }
+    assert(game.seals[0] == 1);
+    game.count[0] = game.count[1] = 0; tickWave();
+    game.count[0] = 1; game.count[1] = 0;
+    game.field[0][0].position = relaySite(0);
+    game.field[0][0].hp = 100; game.field[0][0].cooldown = 100;
+    game.fighting = 1;
+    for (int i = 0; i < 30; i++) { game.field[0][0].position = relaySite(0); battle(); }
+    assert(game.seals[0] == 2 && outcome() == 1);
+    operation(0, 0, 1, 6, KINDS, 31);
+    game.count[0] = 3; game.count[1] = 0;
+    for (int i = 0; i < 3; i++) {
+        game.field[0][i].hp = 10; game.field[0][i].cooldown = 0;
+        game.field[0][i].position = building(1, 0);
+    }
+    game.fighting = 1; battle();
+    assert(game.seals[0] == 3 && outcome() == 1);
+    operation(0, 0, 1, 6, KINDS, 31);
+    game.wave = 5; game.count[0] = game.count[1] = 0; tickWave();
+    assert(outcome() == -1);
+    operation(0, 0, 1, 7, KINDS, 31);
+    assert(game.base[1] == 48 && occupied(1, 3, 2));
+    game.count[0] = 1; game.count[1] = 0;
+    game.field[0][0].position.u = PULSE_MIN_U;
+    game.field[0][0].position.v = 40;
+    game.field[0][0].hp = 20; game.field[0][0].cooldown = 100;
+    game.tick = PULSE_PERIOD - 1; game.fighting = 1; battle();
+    assert(game.field[0][0].hp == 20 - PULSE_DAMAGE);
+}
 int main(void) {
     testCampaign();
+    expansionCombat();
+    expansionWorksAndGoals();
+    choirFlagship();
     setupAndTerrain();
     missionGoals();
     survivalDestroyedCore();

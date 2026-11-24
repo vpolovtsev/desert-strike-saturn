@@ -58,7 +58,7 @@ __attribute__((section(".data")))
 const struct { unsigned int body_bytes; Match state; } crowd_fixture = { sizeof(Match), {
     .race = {2, 2}, .credits = {0, 0}, .income = {0, 0},
     .base = {24, 24}, .wave = 12, .fighting = 1,
-    .mission = -1, .locale = 2, .kinds = 3, .kits = 7,
+    .mission = -1, .locale = 2, .kinds = KINDS, .kits = (1<<KINDS)-1,
     .result = 0, .tick = 0, .relayOwner = -1,
     .slots = {20, 20}, .count = {40, 40},
     .fort = {{{11,1},{15,1}},{{11,1},{15,1}}},

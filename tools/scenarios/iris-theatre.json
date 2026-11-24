@@ -1,0 +1,4 @@
+[
+  {"wait_ms":14000,"key":"START","capture":"earned-registry"}, {"key":"Z"}, {"wait_ms":120,"capture":"slipway-entry"}, {"wait_ms":280,"capture":"slipway-bank"}, {"key":"START"}, {"wait_ms":140,"capture":"eclipse-entry"}, {"wait_ms":300,"capture":"fracture"}, {"wait_ms":230,"capture":"escape"}, {"key":"START","capture":"theatre-return"},
+  {"key":"C"}, {"wait_ms":550,"capture":"earned-boss-line"}, {"key":"START"}, {"wait_ms":2820,"capture":"pulse-approach"}, {"wait_ms":340,"capture":"pulse-armed"}, {"wait_ms":280,"capture":"pulse-impact"}, {"wait_ms":740,"capture":"pulse-clear"}
+]

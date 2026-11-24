@@ -23,9 +23,10 @@ void sectorBackdrop(void) {
     }
 }
 
-/* Chart coordinates follow tools/sector_art.py. The sixth fix is the anchorage. */
-static const Point fix[] = {{64,84},{159,63},{264,73},{109,126},{218,124},{20,114}};
-static const int radius[] = {19,21,26,14,16,4};
+/* Chart coordinates follow tools/sector_art.py; anchorage is the last fix. */
+static const Point fix[] = {{64,84},{159,63},{264,73},{109,126},{218,124},
+                            {44,126},{203,74},{286,121},{20,114}};
+static const int radius[] = {19,21,26,14,16,12,12,12,4};
 static const int sine[32] = {0,50,98,142,181,213,237,251,256,251,237,213,181,142,98,50,
                              0,-50,-98,-142,-181,-213,-237,-251,-256,-251,-237,-213,-181,-142,-98,-50};
 typedef struct { int x,y,z; } Vertex;
@@ -311,14 +312,20 @@ static void linkPorts(int a,int b,int open,unsigned frame) {
     Point p=fix[a],q=fix[b]; int color=open?RGB(12,23,24):RGB(6,9,12);
     for (int t=0;t<32;t+=2) {
         int x=p.u+(q.u-p.u)*t/32,y=p.v+(q.v-p.v)*t/32;
-        if ((x-p.u)*(x-p.u)+(y-p.v)*(y-p.v)<radius[a]*radius[a] ||
-            (x-q.u)*(x-q.u)+(y-q.v)*(y-q.v)<radius[b]*radius[b]) continue;
-        stroke(x,y,p.u+(q.u-p.u)*(t+1)/32,p.v+(q.v-p.v)*(t+1)/32,
+        int u=p.u+(q.u-p.u)*(t+1)/32,v=p.v+(q.v-p.v)*(t+1)/32;
+        int blocked=0;
+        for (int i=0;i<PORTS+1;i++) {
+            int dx=x-fix[i].u,dy=y-fix[i].v;
+            int ex=u-fix[i].u,ey=v-fix[i].v;
+            if (dx*dx+dy*dy<radius[i]*radius[i] ||
+                ex*ex+ey*ey<radius[i]*radius[i]) { blocked=1; break; }
+        }
+        if (!blocked) stroke(x,y,u,v,
                open && ((frame/4)&30)==(unsigned)t ? RGB(28,31,26) : color,390);
     }
 }
 void plotRoute(int race,int dock,int target,int travel,unsigned frame) {
-    static const unsigned char prev[PORTS]={ANCHORAGE,0,1,0,1};
+    static const unsigned char prev[PORTS]={ANCHORAGE,0,1,0,1,2,5,5};
     for(int i=0;i<PORTS;i++) {
         Point p=fix[i]; int r=radius[i]+2;
         linkPorts(prev[i],i,portOpen(race,i),frame);
@@ -347,4 +354,143 @@ void plotRoute(int race,int dock,int target,int travel,unsigned frame) {
     if (y>ceiling) y=ceiling;
     drawShip(race,x,y,scale,((b.u<a.u?16:0)+28+(travel*8/FLIGHT_FRAMES))&31,
              36,frame);
+}
+
+/* Cinematic camera looks down +Z. Clip at the near plane before projecting,
+   then confine the projected geometry to the caption-safe stage. */
+static int cineClamp(int n,int lo,int hi) {
+    return n<lo?lo:n>hi?hi:n;
+}
+static Vertex cineNear(Vertex a,Vertex b) {
+    Vertex p;
+    int dz=b.z-a.z;
+    p.x=a.x+(b.x-a.x)*(64-a.z)/dz;
+    p.y=a.y+(b.y-a.y)*(64-a.z)/dz;
+    p.z=64;
+    return p;
+}
+/* A small per-frame cache shares reciprocals across coplanar machinery. */
+static int cineZ[64],cineInv[64];
+static int cineReciprocal(int z) {
+    int slot=z&63;
+    if (cineZ[slot]!=z) {
+        cineZ[slot]=z;
+        cineInv[slot]=32768/z;
+    }
+    return cineInv[slot];
+}
+static void cineQuad(Vertex a,Vertex b,Vertex c,Vertex d,int color,int texture) {
+    Vertex in[4],out[5],p[5];
+    int count=0,depth=0,xmin=32767,xmax=-32767,ymin=32767,ymax=-32767;
+    in[0]=a; in[1]=b; in[2]=c; in[3]=d;
+    for (int i=0;i<4;i++) {
+        Vertex u=in[i],v=in[(i+1)&3];
+        if (u.z>=64) out[count++]=u;
+        if ((u.z>=64)!=(v.z>=64)) out[count++]=cineNear(u,v);
+    }
+    if (count<3) return;
+    for (int i=0;i<count;i++) {
+        int inv=cineReciprocal(out[i].z);
+        int x=160+((out[i].x*inv*120)>>15);
+        int y=105+((out[i].y*inv*120)>>15);
+        if (x<xmin) xmin=x; if (x>xmax) xmax=x;
+        if (y<ymin) ymin=y; if (y>ymax) ymax=y;
+        p[i].x=cineClamp(x,0,319); p[i].y=cineClamp(y,23,186);
+        p[i].z=out[i].z;
+        depth+=out[i].z;
+    }
+    if (xmax<0 || xmin>319 || ymax<23 || ymin>186) return;
+    depth=cineClamp(160+depth/(count*2),1,510);
+    if (count==3) p[3]=p[2];
+    if (texture>=0)
+        hullFace(p[0],p[1],p[2],p[3],texture,ENGINE*4+1,depth);
+    else face(p[0],p[1],p[2],p[3],color,depth);
+    if (count==5) face(p[0],p[3],p[4],p[4],color,depth);
+}
+static Vertex cinePoint(int x,int y,int z) {
+    Vertex p={x,y,z}; return p;
+}
+/* Solid longitudinal platforms and inset machine plates, seen in perspective. */
+static void slipSection(int z,unsigned tick,int section) {
+    int far=z+150;
+    int metal=RGB(8,13,17),edge=RGB(13,21,24);
+    for (int side=-1;side<=1;side+=2) {
+        int inner=side*94,outer=side*180;
+        cineQuad(cinePoint(inner,42,z),cinePoint(outer,42,z),
+                 cinePoint(outer,42,far),cinePoint(inner,42,far),metal,-1);
+        cineQuad(cinePoint(inner,42,z),cinePoint(inner,78,z),
+                 cinePoint(inner,78,far),cinePoint(inner,42,far),edge,-1);
+        cineQuad(cinePoint(side*115,40,z+12),cinePoint(side*164,40,z+12),
+                 cinePoint(side*164,40,far-12),cinePoint(side*115,40,far-12),
+                 metal,3);
+        /* Paired inset runway lamps and their substantial mounting feet. */
+        for (int j=0;j<2;j++) {
+            int lamp=z+24+j*62;
+            int glow=((tick/7+section+j)&1)?RGB(20,30,31):RGB(8,19,24);
+            cineQuad(cinePoint(side*97,39,lamp),cinePoint(side*107,39,lamp),
+                     cinePoint(side*107,39,lamp+18),cinePoint(side*97,39,lamp+18),
+                     glow,-1);
+        }
+        /* Vertical baffles and dark recessed machinery bays. */
+        cineQuad(cinePoint(side*120,-54,z),cinePoint(side*170,-54,z),
+                 cinePoint(side*170,42,z),cinePoint(side*120,42,z),metal,3);
+        cineQuad(cinePoint(side*112,-62,z),cinePoint(side*122,-62,z),
+                 cinePoint(side*122,42,z),cinePoint(side*112,42,z),edge,-1);
+    }
+    cineQuad(cinePoint(-122,-62,z),cinePoint(122,-62,z),
+             cinePoint(122,-53,z),cinePoint(-122,-53,z),edge,-1);
+    cineQuad(cinePoint(-78,-53,z-1),cinePoint(78,-53,z-1),
+             cinePoint(78,-50,z-1),cinePoint(-78,-50,z-1),
+             RGB(16,27,28),-1);
+}
+static void irisRing(int z,int ring,unsigned tick) {
+    int breakup=tick>48?(int)(tick-48):0;
+    for (int i=0;i<12;i++) {
+        int a=(i*32/12+(int)tick/14+ring*3)&31;
+        int b=((i+1)*32/12+(int)tick/14+ring*3)&31;
+        int spin=((int)tick/6+i*7+ring*5)&31;
+        int tilt=breakup? (sine[spin]>90?12:sine[spin]<-90?-12:0):0;
+        int spread=breakup*(1+i%3)/5;
+        int inner=76+spread,outer=103+spread;
+        int ca=sine[(a+8)&31],sa=sine[a],cb=sine[(b+8)&31],sb=sine[b];
+        int light=(i+ring+(int)tick/10)&3;
+        Vertex p=cinePoint(ca*inner/256,sa*inner/256,z-tilt);
+        Vertex q=cinePoint(ca*outer/256,sa*outer/256,z+tilt);
+        Vertex r=cinePoint(cb*outer/256,sb*outer/256,z+tilt);
+        Vertex s=cinePoint(cb*inner/256,sb*inner/256,z-tilt);
+        int col=light==0?RGB(27,14,8):light==1?RGB(17,10,13):RGB(10,12,17);
+        cineQuad(p,q,r,s,col,-1);
+        /* Thick, illuminated inner bevel exposes the fragment's depth. */
+        Vertex u=cinePoint(ca*(inner+7)/256,sa*(inner+7)/256,z+18-tilt);
+        Vertex v=cinePoint(cb*(inner+7)/256,sb*(inner+7)/256,z+18-tilt);
+        cineQuad(p,s,v,u,light==0?RGB(31,21,10):RGB(19,13,12),-1);
+    }
+}
+void cinematic(int race,int scene,unsigned tick) {
+    if (tick>=CINE_FRAMES) tick=CINE_FRAMES-1;
+    hullArtInit();
+    for (int i=0;i<64;i++) cineZ[i]=0;
+    if (!scene) {
+        for (int i=0;i<4;i++) {
+            int z=120+i*150-(int)tick*4;
+            if (z+150>=64) slipSection(z,tick,i);
+        }
+        int bank=sine[(tick/5)&31]/3;
+        /* Start close to the ship's shoulder, peel off the carrier, then
+           let it pull away. Keep the silhouette above the bright limb. */
+        int x=111+(int)tick/2+sine[(tick/8)&31]/20;
+        int y=103-(int)tick/17;
+        drawShip(race,x,y,570-(int)tick*2,22+(int)tick/16,bank,tick);
+    } else {
+        int ascent=tick>105?(int)tick-105:0;
+        for (int i=0;i<3;i++) {
+            int z=170+i*155-(int)tick*3;
+            if (z+30>=64) irisRing(z,i,tick);
+        }
+        int x=117+sine[(tick/7)&31]/8+(int)tick/3;
+        int y=117-ascent/2+sine[(tick/9)&31]/32;
+        int scale=430+(int)tick/2;
+        drawShip(race,x,y,scale,24+(int)tick/21,
+                 sine[(tick/5+4)&31]/3,tick);
+    }
 }

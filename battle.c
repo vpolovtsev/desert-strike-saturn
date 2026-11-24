@@ -2,26 +2,33 @@
 Match game;
 char *factions[] = {"Meridian Union", "Aurelian Court", "Marrow Choir"};
 char *locales[] = {"Copper Mesa", "The Gilded Vault", "Suture Fen"};
-const Unit units[3][3] = {{{"Survey Kite", "Twin-burst hover scout", 3, 7, 2, 22, 22, 1},
-                           {"Anchor Rig", "Plated industrial walker", 5, 15, 3, 27, 30, 2},
-                           {"Horizon Array", "Long-range coil / siege bonus", 6, 8, 4, 47, 39, 2}},
-                          {{"Halo Guard", "Glaive / opening shield", 5, 10, 3, 25, 25, 2},
-                           {"Vesper Harp", "Arc / jumps to two neighbors", 7, 10, 3, 36, 33, 2},
-                           {"Crown Lance", "Prism / charged critical", 9, 17, 5, 44, 43, 2}},
-                          {{"Tick Twins", "Two hatchlings per cell", 2, 3, 1, 12, 19, 1},
-                           {"Briar Eel", "Acid spit / regeneration", 3, 7, 2, 27, 26, 1},
-                           {"Blister Pod", "Burst / sacrificial splash", 3, 5, 6, 12, 22, 1}}};
-const char *kitName[3][3] = {{"Interceptor", "Bulwark", "Breacher"},
-                              {"Vanguard", "Conductor", "Sunlance"},
-                              {"Rippers", "Spitter", "Bombard"}};
-const char *kitInfo[3][3] = {{"Breaks shields, less armor", "More armor, slower fire", "More siege power, shorter range"},
-                              {"Double opening shield, less hull", "More arc power, shorter range", "Longer range, less armor"},
-                              {"Punishes plating, slower", "Longer range, less armor", "More blast power, slower"}};
+const Unit units[3][KINDS] = {
+    {{"Survey Kite", "Twin-burst hover scout", 3, 7, 2, 22, 22, 1},
+     {"Anchor Rig", "Plated industrial walker", 5, 15, 3, 27, 30, 2},
+     {"Horizon Array", "Long-range coil / siege bonus", 6, 8, 4, 47, 39, 2},
+     {"Patchwing", "Repairs a nearby damaged ally", 5, 9, 1, 25, 30, 1},
+     {"Beacon Ram", "Siege bonus grows with volleys", 7, 17, 3, 19, 32, 2}},
+    {{"Halo Guard", "Glaive / opening shield", 5, 10, 3, 25, 25, 2},
+     {"Vesper Harp", "Arc / jumps to two neighbors", 7, 10, 3, 36, 33, 2},
+     {"Crown Lance", "Prism / charged critical", 9, 17, 5, 44, 43, 2},
+     {"Chime Warden", "Replenishes nearby shields", 6, 10, 2, 28, 34, 2},
+     {"Prism Fang", "Punishes shields and plating", 7, 13, 4, 24, 29, 2}},
+    {{"Tick Twins", "Two hatchlings per cell", 2, 3, 1, 12, 19, 1},
+     {"Briar Eel", "Acid spit / regeneration", 3, 7, 2, 27, 26, 1},
+     {"Blister Pod", "Burst / sacrificial splash", 3, 5, 6, 12, 22, 1},
+     {"Nurse Moth", "Regenerates nearby allies", 5, 8, 1, 22, 35, 1},
+     {"Rift Stag", "Charges every third volley", 6, 12, 3, 20, 27, 1}}};
+const char *kitName[3][KINDS] = {{"Interceptor", "Bulwark", "Breacher", "Trauma Wing", "Demolition Ram"},
+    {"Vanguard", "Conductor", "Sunlance", "Resonator", "Hardlight Fang"},
+    {"Rippers", "Spitter", "Bombard", "Brood Nurse", "Stampede"}};
+const char *kitInfo[3][KINDS] = {{"Breaks shields, less armor", "More armor, slower fire", "More siege power, shorter range", "Stronger repair, slower fire", "More siege, less hull"},
+    {"Double opening shield, less hull", "More arc power, shorter range", "Longer range, less armor", "Stronger shields, less hull", "More anti-armor, shorter range"},
+    {"Punishes plating, slower", "Longer range, less armor", "More blast power, slower", "Stronger regeneration, slower fire", "Stronger charge, less hull"}};
 /* Specialist deltas: price, health, power, range, delay, movement period. */
-static const signed char kitStats[3][3][6] = {
-    {{1,-2,0,0,0,0}, {1,5,0,0,8,0}, {1,0,2,-10,0,0}},
-    {{1,-2,0,0,6,0}, {1,0,1,-8,0,0}, {1,-5,0,8,0,0}},
-    {{1,0,0,0,0,1}, {1,-2,0,8,0,0}, {1,0,2,0,0,1}}};
+static const signed char kitStats[3][KINDS][6] = {
+    {{1,-2,0,0,0,0}, {1,5,0,0,8,0}, {1,0,2,-10,0,0}, {1,0,0,0,8,0}, {1,-4,0,0,0,0}},
+    {{1,-2,0,0,6,0}, {1,0,1,-8,0,0}, {1,-5,0,8,0,0}, {1,-3,0,0,0,0}, {1,0,0,-6,0,0}},
+    {{1,0,0,0,0,1}, {1,-2,0,8,0,0}, {1,0,2,0,0,1}, {1,0,0,0,8,0}, {1,-3,0,0,0,0}}};
 static int stat(int race, int kind, int variant, int which) {
     const Unit *u = &units[race][kind];
     int base = which == 0 ? u->cost : which == 1 ? u->hp : which == 2 ? u->power :
@@ -29,12 +36,13 @@ static int stat(int race, int kind, int variant, int which) {
     return base + (variant ? kitStats[race][kind][which] : 0);
 }
 int unitCost(int race, int kind, int variant) {
-    if (race < 0 || race >= 3 || kind < 0 || kind >= 3 || variant < 0 || variant > 1)
+    if (race < 0 || race >= 3 || kind < 0 || kind >= KINDS || variant < 0 || variant > 1)
         return 0;
     return stat(race, kind, variant, 0);
 }
 Ratings ratings(int race, int kind, int variant) {
-    Ratings r = {stat(race,kind,variant,1), stat(race,kind,variant,2), stat(race,kind,variant,3)};
+    Ratings r = {stat(race,kind,variant,1), stat(race,kind,variant,2),
+                 stat(race,kind,variant,3), stat(race,kind,variant,4)};
     return r;
 }
 int terrainAt(int locale, Point p) {
@@ -87,7 +95,7 @@ static void deploy(void) {
                     v.position.v += n ? 3 : -3;
                 v.kind = k;
                 v.variant = slot.variant;
-                v.hp = stat(race, k, slot.variant, 1);
+                v.hp = stat(race, k, slot.variant, 1) + 2 * game.tech[s][0];
                 v.facing = s * 4;
                 v.shield = race == 1 && k == 0 ? (slot.variant ? 8 : 4) : 0;
                 v.aim = v.position;
@@ -98,7 +106,7 @@ static void deploy(void) {
 }
 char *recruit(int s, int c, int r, int k, int variant) {
     if (s < 0 || s > 1 || game.fighting || c < 0 || c >= COLUMNS || r < 0 ||
-        r >= ROWS || k < 0 || k >= 3 || variant < 0 || variant > 1 ||
+        r >= ROWS || k < 0 || k >= KINDS || variant < 0 || variant > 1 ||
         (s == 0 && (k >= game.kinds || (variant && !(game.kits & (1 << k))))))
         return "Unavailable";
     if (game.slots[s] >= CAPACITY || occupied(s, c, r))
@@ -135,7 +143,7 @@ char *relocate(int s, int fromC, int fromR, int toC, int toR) {
 }
 char *refit(int s, int c, int r, int k, int variant) {
     if (s < 0 || s > 1 || game.fighting || c < 0 || c >= COLUMNS || r < 0 ||
-        r >= ROWS || k < 0 || k >= 3 || variant < 0 || variant > 1 ||
+        r >= ROWS || k < 0 || k >= KINDS || variant < 0 || variant > 1 ||
         (s == 0 && (k >= game.kinds || (variant && !(game.kits & (1 << k))))))
         return "Unavailable";
     for (int i = 0; i < game.slots[s]; i++) {
@@ -155,20 +163,25 @@ char *refit(int s, int c, int r, int k, int variant) {
     return "No unit there";
 }
 int price(int s, int item) {
+    if (s < 0 || s > 1 || item < 0 || item > 4) return 0;
+    if (item >= 3) return 6 + 4 * game.tech[s][item - 3];
     return item == 2 ? 6 + 3 * game.income[s] : 4 + 2 * item + 2 * game.fort[s][item].level;
 }
 char *improve(int s, int item) {
-    if (game.fighting || item < 0 || item > 2)
+    if (s < 0 || s > 1 || game.fighting || item < 0 || item > 4)
         return "Unavailable";
-    int level = item == 2 ? game.income[s] : game.fort[s][item].level;
-    if (level >= 3)
-        return "Maximum level";
+    int level = item >= 3 ? game.tech[s][item - 3] :
+                item == 2 ? game.income[s] : game.fort[s][item].level;
+    if (level >= (item >= 3 ? 2 : 3)) return "Maximum level";
     int cost = price(s, item);
-    if (game.credits[s] < cost)
-        return "Need more requisition";
+    if (game.credits[s] < cost) return "Need more requisition";
     game.credits[s] -= cost;
-    if (item == 2)
-        game.income[s]++;
+    if (item >= 3) {
+        game.tech[s][item - 3]++;
+        deploy();
+        return "Base works upgraded";
+    }
+    if (item == 2) game.income[s]++;
     else {
         Defense *d = &game.fort[s][item];
         d->level++;
@@ -201,14 +214,21 @@ void operation(int race, int locale, int defender, int mission, int kinds, int k
     if (mission == 4) game.credits[0] += 12;
     /* Later operations open with a more developed defender. */
     if (mission >= 1) buy(1, 2, 3, 1);
+    if (mission == 7) {
+        game.base[1] = 48;
+        game.credits[1] += unitCost(defender, 4, 0);
+        buy(1, 3, 2, 4);
+    }
     if (mission == 2 || mission == 4) buy(1, 1, 1, 2);
 }
-void newMatch(int race, int locale) { operation(race, locale, locale, -1, 3, 7); }
+void newMatch(int race, int locale) { operation(race, locale, locale, -1, KINDS, 31); }
 int outcome(void) {
     int lose = game.base[0] <= 0;
     int win = game.mission == 0 ? game.fort[1][0].hp <= 0 :
               game.mission == 1 || game.mission == 4 ? game.fort[1][1].hp <= 0 :
-              game.mission == 3 ? 0 : game.base[1] <= 0;
+              game.mission == 3 ? 0 :
+              game.base[1] <= 0 || (game.mission == 5 && game.seals[0] >= 2) ||
+              (game.mission == 6 && game.seals[0] >= 3);
     if (game.result) return game.result;
     return win && lose ? 2 : win ? 1 : lose ? -1 : 0;
 }
@@ -218,16 +238,20 @@ static void enemyShop(void) {
         improve(s, 2);
     if (w % 3 == 0)
         improve(s, (w / 3) % 2);
+    if ((game.mission < 0 || game.mission >= 5) && w % 3 == 1)
+        improve(s, 3 + (w / 3) % 2);
     for (int i = 0; i < CAPACITY; i++) {
         int n = (w * 7 + i * 3) % CAPACITY, c = n % COLUMNS, r = n / COLUMNS;
         if (occupied(s, c, r))
             continue;
-        int k = (w + i) % 3;
-        if (units[game.race[s]][k].cost > game.credits[s])
-            k = 0;
-        if (units[game.race[s]][k].cost > game.credits[s])
-            break;
-        buy(s, c, r, k);
+        int modern = game.mission < 0 || game.mission >= 5;
+        int k = (w + i) % (modern ? KINDS : 3);
+        int variant = modern && (w + i) % 3 == 0;
+        if (unitCost(game.race[s], k, variant) > game.credits[s]) {
+            k = 0; variant = 0;
+        }
+        if (unitCost(game.race[s], k, variant) > game.credits[s]) break;
+        recruit(s, c, r, k, variant);
         if (i >= 1)
             break;
     }
@@ -278,9 +302,13 @@ static void hitUnit(int s, int i, int target, int *damage) {
     Vehicle *v = &game.field[s][i];
     int race = game.race[s], k = v->kind;
     int power = stat(race, k, v->variant, 2);
-    if (race == 1 && k == 2 && v->volleys % 3 == 0)
-        power += 4;
     Vehicle *victim = &game.field[1 - s][target];
+    if (race == 1 && k == 2 && v->volleys % 3 == 0) power += 4;
+    if (race == 1 && k == 4 && (victim->shield > 0 ||
+        (game.race[1 - s] == 0 && victim->kind == 1)))
+        power += 3 + 2 * v->variant;
+    if (race == 2 && k == 4 && v->volleys % 3 == 0)
+        power += 4 + 2 * v->variant;
     if (v->variant && k == 0 && race == 0 && victim->shield > 0) power += 2;
     if (v->variant && k == 0 && race == 2 &&
         game.race[1 - s] == 0 && victim->kind == 1) power += 2;
@@ -309,6 +337,7 @@ static void hitUnit(int s, int i, int target, int *damage) {
 /* Resolve damage after targeting so a simultaneous volley is fair to both sides. */
 void battle(void) {
     int damage[2][MAX_UNITS] = {{0}}, siege[2][3] = {{0}}, alive = 0;
+    int healing[2][MAX_UNITS] = {{0}}, shielding[2][MAX_UNITS] = {{0}};
     Point next[2][MAX_UNITS];
     int nearest[2][MAX_UNITS], distance[2][MAX_UNITS];
     int presence[2] = {0, 0}, paceReady[4];
@@ -347,6 +376,7 @@ void battle(void) {
         if (game.relayCharge == 30 || game.relayCharge == -30) {
             game.relayOwner = game.relayCharge > 0 ? 0 : 1;
             game.credits[game.relayOwner] += 2;
+            if (game.mission == 5) game.seals[game.relayOwner]++;
         }
     }
     if (game.noticeTime)
@@ -387,6 +417,9 @@ void battle(void) {
             int range = stat(race, k, v->variant, 3);
             int pace = stat(race, k, v->variant, 5);
             if (game.locale == 2 && k != 0 && terrainAt(2, v->position)) pace++;
+            if (game.mission == 7 && !(game.tick % PULSE_PERIOD) &&
+                v->position.u >= PULSE_MIN_U && v->position.u <= PULSE_MAX_U)
+                damage[s][i] += PULSE_DAMAGE;
             if (v->cooldown) {
                 v->cooldown--;
                 if (v->cooldown && game.locale == 1 && terrainAt(1, v->position))
@@ -395,7 +428,7 @@ void battle(void) {
             if (v->flash)
                 v->flash--;
             if (race == 2 && k == 1 && !(game.tick % 65) &&
-                v->hp < stat(race, k, v->variant, 1))
+                v->hp < stat(race, k, v->variant, 1) + 2 * game.tech[s][0])
                 v->hp++;
             int j = nearest[s][i];
             Point goal = j < 0 ? building(enemy, tier) : game.field[enemy][j].position;
@@ -408,12 +441,38 @@ void battle(void) {
             } else if (!v->cooldown) {
                 v->aim = goal;
                 v->flash = 6;
-                v->cooldown = stat(race, k, v->variant, 4);
+                v->cooldown = stat(race, k, v->variant, 4) - 2 * game.tech[s][1];
+                if (v->cooldown < 6) v->cooldown = 6;
                 v->volleys++;
+                if (k == 3) {
+                    int best = -1, missing = 0;
+                    int radius = race == 0 ? 24 : race == 1 ? 20 : 30;
+                    for (int a = 0; a < game.count[s]; a++) {
+                        Vehicle *ally = &game.field[s][a];
+                        if (a == i || ally->hp <= 0 || sq(v->position, ally->position) > radius * radius)
+                            continue;
+                        if (race == 1) {
+                            if (ally->shield < 6) shielding[s][a] += 2 + v->variant;
+                        } else {
+                            int deficit = stat(race, ally->kind, ally->variant, 1) +
+                                          2 * game.tech[s][0] - ally->hp;
+                            if (deficit <= 0) continue;
+                            if (race == 2) healing[s][a] += 1 + v->variant;
+                            else if (deficit > missing) { best = a; missing = deficit; }
+                        }
+                    }
+                    if (best >= 0) healing[s][best] += 3 + 2 * v->variant;
+                }
                 if (j >= 0)
                     hitUnit(s, i, j, damage[enemy]);
                 else {
-                    siege[enemy][tier] += stat(race, k, v->variant, 2) + (race == 0 && k == 2 ? 3 : 0);
+                    int bonus = race == 0 && k == 2 ? 3 : 0;
+                    if (race == 0 && k == 4)
+                        bonus += (v->volleys < 4 ? v->volleys : 4) + 2 * v->variant;
+                    if (race == 2 && k == 4 && v->volleys % 3 == 0)
+                        bonus += 4 + 2 * v->variant;
+                    siege[enemy][tier] += stat(race, k, v->variant, 2) + bonus;
+                    if (game.mission == 6) game.seals[s]++;
                     damage[s][i] += 90;
                 }
                 if (race == 2 && k == 2)
@@ -426,6 +485,11 @@ void battle(void) {
             Vehicle *v = &game.field[s][i];
             if (v->hp <= 0)
                 continue;
+            int maxhp = stat(game.race[s], v->kind, v->variant, 1) + 2 * game.tech[s][0];
+            v->hp += healing[s][i];
+            if (healing[s][i] && v->hp > maxhp) v->hp = maxhp;
+            v->shield += shielding[s][i];
+            if (shielding[s][i] && v->shield > 6) v->shield = 6;
             int hit = damage[s][i], absorb = v->shield < hit ? v->shield : hit;
             v->shield -= absorb;
             hit -= absorb;
@@ -467,6 +531,10 @@ void battle(void) {
             return;
         }
         if (game.mission == 4 && game.wave == 5) {
+            game.result = -1;
+            return;
+        }
+        if (game.mission == 6 && game.wave >= 5) {
             game.result = -1;
             return;
         }
