@@ -1,19 +1,16 @@
 .section .rodata
     .align 2
-    .global _pictures
-_pictures:
-    .incbin "assets/title.pic"
-    .incbin "assets/mesa.pic"
-    .incbin "assets/vault.pic"
-    .incbin "assets/fen.pic"
+    .global _vistaPack
+_vistaPack:
+    .incbin "assets/vistas.lz"
     .align 2
     .global _wingFrames
 _wingFrames:
     .incbin "assets/wing-frames.bin"
     .align 2
-    .global _buildings
-_buildings:
-    .incbin "assets/buildings.spr"
+    .global _installationSpans
+_installationSpans:
+    .incbin "assets/buildings.spans"
     .align 2
     .global _roads
 _roads:
@@ -42,3 +39,15 @@ _irisPlate:
     .global _fieldLandmarks
 _fieldLandmarks:
     .incbin "assets/landmarks.bin"
+    .align 2
+    .global _skyObjects
+_skyObjects:
+    .incbin "assets/sky-objects.bin"
+    .align 2
+    .global _portraitPorts
+_portraitPorts:
+    .incbin "assets/portrait-ports.lz"
+    .align 2
+    .global _yardMaterials
+_yardMaterials:
+    .incbin "assets/yard-materials.bin"

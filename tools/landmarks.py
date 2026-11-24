@@ -51,7 +51,8 @@ def main():
     for b,fn in enumerate((survey,observatory,nursery)):
         # Fixed camera for both poses; a rotor turn must not resize its foundation.
         f=[render(fn(p),(80,64),scale=10.2 if b==0 else 12.3) for p in range(2)]
-        record=quantize(f);assert len(record)==32+2*80*64//2;out+=record
+        record=quantize([im.crop((12,0,68,64)) for im in f])
+        assert len(record)==32+2*56*64//2;out+=record
         for p,im in enumerate(f):sheet.paste(im,(80*b,64*p),im)
     (ROOT/'assets/landmarks.bin').write_bytes(out);(ROOT/'build/qa').mkdir(exist_ok=True,parents=True);sheet.save(ROOT/'build/qa/landmarks.png')
 if __name__=='__main__':main()

@@ -1,6 +1,8 @@
 #include "display.h"
 #include "sector.h"
 #include "sound.h"
+#include "cockpit.h"
+#include "typography.h"
 void musicInit(void), musicPlay(int), musicTick(void);
 char *saveMatch(void);
 int loadMatch(void);
@@ -14,13 +16,14 @@ static int node, dock, travel, variant, moving = -1, dirtyLog;
 static int manual, reel, reelPreview;
 static int previousKind, previousVariant;
 static const char *message = "";
-static unsigned frame;
+static unsigned frame,registryStart;
 static int follow;
 
 static void change(enum Screen next) {
     screen = next;
     choice = 0;
     message = "";
+    cockpitFaction(race);
     clearText();
 }
 static void enterField(void) {
@@ -46,18 +49,6 @@ static void restore(void) {
         message = "Checkpoint restored";
     } else
         message = "No readable checkpoint";
-}
-static void textRow(int x, int y, const char *value, int width) {
-    char str[41];
-    int i = 0;
-    while (i < width && value[i]) {
-        str[i] = value[i];
-        i++;
-    }
-    while (i < width)
-        str[i++] = ' ';
-    str[i] = 0;
-    lineText(x, y, str);
 }
 static void cameraInput(Uint16 down, Uint16 press) {
     int left = down & PER_DGT_TL, right = down & PER_DGT_TR;
@@ -98,8 +89,9 @@ static void cameraInput(Uint16 down, Uint16 press) {
     camera += d;
 }
 static void fleet(void) {
+    registryStart=frame;
     change(FLEET);
-    art(4);
+    art(7+race);
     musicPlay(0);
 }
 static void chart(int selectNext) {
@@ -154,7 +146,10 @@ static void control(Uint16 down, Uint16 press) {
         if (press & (PER_DGT_KU | PER_DGT_KD)) skirmish = !skirmish;
         if (press & (PER_DGT_KL | PER_DGT_KR)) {
             race = (race + ((press & PER_DGT_KR) ? 1 : 2)) % 3;
+            cockpitFaction(race);
             clearText();
+            registryStart=frame;
+            art(7+race);
             message = "";
         }
         if (skirmish && (press & (PER_DGT_TL | PER_DGT_TR)))
@@ -320,202 +315,183 @@ static void control(Uint16 down, Uint16 press) {
         }
     }
 }
+/* Native-pixel rectangles, not character columns. Every field has one stable
+   origin, sufficient space for its longest state and its own alignment. */
+static void left(int x,int y,int w,int face,const char *s) { uiText(x,y,w,face,UI_LEFT,s); }
+static void right(int x,int y,int w,int face,const char *s) { uiText(x,y,w,face,UI_RIGHT,s); }
+static void box(int x,int y,int w,int h) { panel(x,y,w,h,accent[race]); }
+static const char *const callsign[]={"M-01 / SURVEY","A-02 / VOTIVE","C-03 / CANTICLE"};
+static void mast(const char *name,const char *station) {
+    box(7,4,306,28);
+    cockpitSeal(16,9);
+    left(42,13,172,UI_TITLE,name);
+    right(219,14,83,UI_LABEL,station);
+}
 static void hud(void) {
-    int col = accent[race];
-    panel(0, 0, 320, 28, col);
-    lineText(1, 1, "HQ");
-    number(3, 1, game.base[0]);
-    lineText(8, 1, "WAVE");
-    number(12, 1, game.wave);
-    lineText(17, 1, "REQ");
-    number(20, 1, game.credits[0]);
-    lineText(27, 1, "ENEMY HQ");
-    number(35, 1, game.base[1]);
-    meter(8, 20, 42, game.base[0], 24, RGB(7, 28, 23));
-    meter(231, 20, 72, game.base[1], game.mission==BLACK_IRIS ? 48 : 24, RGB(31, 9, 8));
-    panel(0, 164, 320, 60, col);
-    portrait(race, kind);
-    radar();
-    textRow(6, 21, game.fighting ? "FIELD TELEMETRY" :
-            variant ? kitName[race][kind] : units[race][kind].name, 24);
-    if (game.fighting) {
-        textRow(6, 23, game.mission==BLACK_IRIS && game.tick%PULSE_PERIOD>=PULSE_PERIOD-PULSE_WARNING ?
-                "DANGER / PULSE ARMED" : game.relayOwner==0 ? "RELAY / ALLY +2" :
-                game.relayOwner==1 ? "RELAY / FOE +2" : game.relayCharge ? "RELAY / LINKING" :
-                skirmish && game.wave>=12 ? "OVERTIME / CORE DRAIN" : "RELAY / UNCLAIMED",24);
+    int live=game.fighting;
+    box(0,0,320,27);
+    left(9,7,49,UI_LABEL,"ALLY CORE");     uiNumber(60,7,21,game.base[0],UI_VALUE);
+    left(98,7,34,UI_LABEL,"WAVE");         uiNumber(130,7,19,game.wave,UI_VALUE);
+    left(163,7,27,UI_LABEL,"REQ");         uiNumber(187,7,22,game.credits[0],UI_VALUE);
+    left(226,7,58,UI_LABEL,"ENEMY CORE");  uiNumber(287,7,24,game.base[1],UI_VALUE);
+    meter(9,19,72,game.base[0],24,RGB(7,28,23));
+    meter(226,19,85,game.base[1],game.mission==BLACK_IRIS?48:24,RGB(31,9,8));
+    box(0,164,320,60); portrait(race,kind); radar();
+    left(51,168,188,UI_TITLE,live?"Field telemetry":variant?kitName[race][kind]:units[race][kind].name);
+    if (live) {
+        int warn=game.mission==BLACK_IRIS && game.tick%PULSE_PERIOD>=PULSE_PERIOD-PULSE_WARNING;
+        left(51,180,188,warn?UI_ALERT:UI_BODY,warn?"Danger: pulse grid armed":
+             game.relayOwner==0?"Uplink secured: ally +2":game.relayOwner==1?"Uplink secured: foe +2":
+             game.relayCharge?"Uplink acquiring signal":skirmish && game.wave>=12?"Overtime: both cores draining":"Uplink unclaimed");
+        int value=game.noticeTime?game.noticeValue:game.seals[0];
+        const char *status=game.noticeTime?(game.noticeWinner?
+            (game.noticeTier?"Battery lost / foe bounty":"Sentry lost / foe bounty"):
+            (game.noticeTier?"Battery down / bounty":"Sentry down / bounty")):
+            game.mission==5?"Uplinks secured (need 2)":
+            game.mission==6?"Siege hits by wave 5 (need 3)":
+            skirmish?"Shoulders pan. Start or Y pauses.":objective[node];
+        int count=game.noticeTime || game.mission==5 || game.mission==6;
+        if (count) uiNumber(216,194,20,value,UI_VALUE);
+        else uiText(216,194,20,UI_VALUE,UI_RIGHT,"");
+        left(51,194,count?162:188,UI_HINT,status);
     } else {
-        lineText(6, 23, "COST");
-        number(10, 23, unitCost(race,kind,variant));
-        lineText(15, 23, "INCOME");
-        number(21, 23, 6 + 2 * game.income[0]);
+        left(51,180,30,UI_LABEL,"HIRE"); uiNumber(83,180,18,unitCost(race,kind,variant),UI_VALUE);
+        left(113,180,47,UI_LABEL,"INCOME"); uiNumber(160,180,23,6+2*game.income[0],UI_VALUE);
+        left(51,194,188,UI_HINT,*message?message:"D-pad place   C kits   Z move/swap");
     }
-    if (game.noticeTime && game.fighting) {
-        textRow(1, 25,
-                game.noticeWinner
-                    ? (game.noticeTier ? "BATTERY LOST / FOE BOUNTY" : "SENTRY LOST / FOE BOUNTY")
-                    : (game.noticeTier ? "BATTERY DOWN / BOUNTY" : "SENTRY DOWN / BOUNTY"),
-                30);
-        number(32, 25, game.noticeValue);
-    } else if (game.fighting && (game.mission==5 || game.mission==6)) {
-        textRow(1,25,game.mission==5 ? "UPLINK SEALS       / 2" : "SIEGE HITS         / 3  BY WAVE 5",38);
-        number(16,25,game.seals[0]);
-    } else
-        textRow(1, 25,
-                game.fighting ? (skirmish ? "L/R scan    Start/Y pause" : objective[node])
-                : *message    ? message
-                              : "D-pad place   C loadout   Z move/swap",
-                38);
-    commandKeys(game.fighting);
+    commandKeys(live);
+}
+static void registry(void) {
+    fleetShip(race,frame-registryStart);
+    mast(factions[race],callsign[race]);
+    box(7,141,306,79);
+    left(18,149,190,UI_TITLE,skirmish?"Free skirmish":campaignName[race]);
+    right(212,150,90,UI_LABEL,skirmish?"LOCAL EXERCISE":"CAMPAIGN");
+    left(18,164,180,UI_BODY,skirmish?locales[locale]:fleetName[race]);
+    right(200,164,102,UI_VALUE,guidance(race)?"Guidance on":"Guidance off");
+    left(18,179,282,UI_HINT,*message?message:"Left/right: fleet     Up/down: campaign or skirmish");
+    left(18,192,282,UI_BODY,skirmish?"Start deploy     L/R theater     Z flight theatre":"Start chart     Z flight theatre");
+    left(18,205,282,UI_HINT,"X toggle guidance     C restore checkpoint");
+}
+static void navigation(void) {
+    int flying=screen==FLIGHT;
+    plotRoute(race,dock,node,flying?travel:-1,frame);
+    mast(campaignName[race],flying?"IN TRANSIT":"STAR CHART");
+    box(7,150,306,70);
+    left(18,158,190,UI_TITLE,dispatches[race][node].call);
+    right(213,159,89,UI_VALUE,logbook.cleared[race]&(1<<node)?"Cleared":!portOpen(race,node)?"Locked":
+        sideContract(node)?"Contract":"Story");
+    left(18,172,281,UI_BODY,flying?fleetName[race]:objective[node]);
+    left(18,185,281,UI_LABEL,*message?message:flying?"Engines lit / vector confirmed":reward[node]);
+    left(18,203,281,UI_HINT,flying?"Start to skip approach":"D-pad scan     A plot course     B fleet registry");
+}
+static void transmission(void) {
+    int t=theaterFor(race,node);
+    mast(manual?"Field manual":dispatches[race][node].call,manual?"SIGNAL CHANNEL":"DISPATCH");
+    if (manual) {
+        box(12,42,296,176);
+        static const char *const guide[]={
+            "D-pad selects a deployment cell. A hires a unit.",
+            "B changes chassis. Z picks up, moves or swaps.",
+            "Start launches. All purchased units return next wave.",
+            "X opens Base Works for defenses and fleet upgrades.",
+            "C opens the armory for specialists and refits.",
+            "Hold the midfield relay alone for 2 requisition."};
+        for (int i=0;i<6;i++) left(24,54+i*17,272,UI_BODY,guide[i]);
+        left(24,163,272,UI_LABEL,terrainNote[t]);
+        left(24,195,272,UI_HINT,"C briefing     A deploy     X mute instruction");
+    } else {
+        box(7,93,306,127);
+        left(18,102,120,UI_LABEL,"OPERATION");
+        right(141,102,161,UI_VALUE,locales[t]);
+        left(18,117,283,UI_BODY,objective[node]);
+        left(18,130,283,UI_HINT,terrainNote[t]);
+        left(18,147,281,UI_LABEL,captain[race]);
+        left(18,159,282,UI_BODY,dispatches[race][node].dispatch);
+        left(18,171,282,UI_BODY,guidance(race)?dispatches[race][node].reply:"");
+        left(18,188,282,UI_HINT,*message?message:guidance(race)?"X mute guidance     C field manual":"X enable guidance");
+        left(18,204,282,UI_VALUE,"A deploy     B return to orbit");
+    }
+}
+static void armory(void) {
+    static const char *const counters[3][KINDS]={
+        {"Burst downs light scouts and broods","Plate blunts repeated light volleys","Range punishes slow siege lines","Pair with a plated frontline","Screen the Ram to build siege power"},
+        {"Shield absorbs the opening barrage","Arcs punish a packed formation","Charged volleys crack plated units","Keep close to the opening shield wall","Bring against shields and plating"},
+        {"Two bodies overwhelm single shots","Recovery outlasts light skirmishers","Splash trades up against a cluster","Keep wounded brood near the Moth","Every third strike breaks the line"}};
+    box(7,3,306,33); cockpitSeal(15,10);
+    left(40,8,160,UI_TITLE,units[race][kind].name);
+    right(202,9,100,UI_VALUE,variant?kitName[race][kind]:"Standard pattern");
+    left(40,23,70,UI_LABEL,"ARMORY / HIRE"); uiNumber(111,23,19,unitCost(race,kind,variant),UI_VALUE);
+    right(174,23,95,UI_LABEL,"TREASURY"); uiNumber(274,23,28,game.credits[0],UI_VALUE);
+    box(8,39,112,86);box(124,39,188,86);armoryCard(race,kind,variant,(frame>>3)&7);
+    box(7,128,306,92);
+    left(18,135,284,UI_BODY,variant?kitInfo[race][kind]:units[race][kind].ability);
+    left(18,148,284,UI_HINT,counters[race][kind]);
+    left(18,161,284,UI_VALUE,*message?message:"Refit costs 2 plus any increase in chassis price.");
+    left(18,176,284,UI_LABEL,(game.kits&(1<<kind))?"Up/down: standard or specialist":
+         kind>=3?"Kit locked: clear the gauntlet contract":kind==2?"Kit locked: clear the second contract":"Kit locked: clear the first contract");
+    left(18,191,284,UI_BODY,"X refit cell     A equip     B return");
+    left(18,205,284,UI_HINT,"Left/right browse     Cycle is measured in ticks");
+}
+static void commands(void) {
+    int works=screen==WORKS;
+    mast(works?"Base works":"Command",works?"PROCUREMENT":"WAVE PAUSED");
+    box(16,39,288,178);
+    static const char *const items[]={"Outer sentry","Inner battery","Requisition relay","Hull mesh","Fire control"};
+    static const char *const orders[]={"Resume operation","Save checkpoint","Load checkpoint","Return to orbit"};
+    left(42,47,125,UI_LABEL,works?"SYSTEM":"FLIGHT COMMAND");
+    if (works) { right(179,47,40,UI_LABEL,"RANK");right(236,47,54,UI_LABEL,"PRICE"); }
+    for (int i=0;i<(works?5:4);i++) {
+        int y=64+17*i;
+        left(27,y,9,UI_VALUE,choice==i?">":"");
+        left(42,y,133,i==choice?UI_VALUE:UI_BODY,works?items[i]:orders[i]);
+        if (works) {
+            int rank=i<2?game.fort[0][i].level:i==2?game.income[0]:game.tech[0][i-3];
+            uiNumber(183,y,36,rank,UI_VALUE);
+            if (rank<(i<3?3:2)) uiNumber(246,y,44,price(0,i),UI_VALUE);
+            else right(246,y,44,UI_LABEL,"MAX");
+        }
+    }
+    if (works) {
+        left(28,155,45,UI_LABEL,"FUNDS"); uiNumber(73,155,27,game.credits[0],UI_VALUE);
+        left(113,155,93,UI_HINT,choice<2?"Hull / bounty":choice==2?"Income per wave":choice==3?"+2 hull per rank":"-2 ticks per rank");
+        if (choice<2) { uiNumber(212,155,24,game.fort[0][choice].hp,UI_VALUE); uiNumber(258,155,32,2*(choice+1)+2*game.fort[0][choice].level,UI_VALUE); }
+        else { right(212,155,24,UI_VALUE,""); if (choice==2) uiNumber(258,155,32,6+2*game.income[0],UI_VALUE); else right(258,155,32,UI_VALUE,""); }
+    }
+    left(28,178,262,UI_BODY,message);
+    left(28,201,262,UI_HINT,works?"A upgrade     B return to deployment":"A select     B resume");
 }
 static void draw(void) {
-    if (screen == TITLE) {
-        panel(46,197,228,20,accent[0]);
-        lineText(7,25,"BLACK IRIS  /  PRESS START");
-    } else if (screen == FLEET) {
-        int col = accent[race];
-        fleetShip(race,frame);
-        panel(8,6,304,22,col);
-        lineText(2,1,"BLACK IRIS / FLEET REGISTRY");
-        panel(8,134,304,84,col);
-        textRow(2,17,skirmish ? "FREE SKIRMISH" : campaignName[race],23);
-        textRow(26,17,skirmish ? "L/R WORLD" : "CAMPAIGN",11);
-        textRow(2,19,factions[race],17);
-        textRow(19,19,skirmish ? locales[locale] : fleetName[race],19);
-        textRow(2,21,"Left/right fleet   Up/down mode",35);
-        textRow(2,23,*message ? message : guidance(race) ?
-                "X guidance on     C load checkpoint" : "X guidance off    C load checkpoint",36);
-        textRow(2,25,skirmish ? "Start deploy / shoulders theater" : "Start chart       Z flight theatre",36);
-    } else if (screen == CHART || screen == FLIGHT) {
-        int flying = screen == FLIGHT;
-        plotRoute(race,dock,node,flying ? travel : -1,frame);
-        panel(8,6,304,21,accent[race]);
-        textRow(2,1,campaignName[race],24);
-        lineText(27,1,flying ? "IN TRANSIT" : "STAR CHART");
-        panel(8,150,304,68,accent[race]);
-        textRow(2,19,dispatches[race][node].call,21);
-        textRow(23,19,logbook.cleared[race] & (1<<node) ? "CLEARED" :
-                !portOpen(race,node) ? "LOCKED" : sideContract(node) ? "CONTRACT" : "STORY",14);
-        textRow(2,21,flying ? fleetName[race] : objective[node],37);
-        textRow(2,23,*message ? message : flying ? "Engines lit / vector confirmed" : reward[node],36);
-        textRow(2,25,flying ? "Start / skip approach" : "D-pad scan   A fly   B fleet",35);
-    } else if (screen == BRIEF) {
-        int t=theaterFor(race,node);
-        if (manual) {
-            panel(4,10,312,203,accent[race]);
-            lineText(1,2,"FIELD MANUAL / SIGNAL CHANNEL");
-            lineText(1,5,"D-pad picks a cell. A hires a unit.");
-            lineText(1,7,"B changes chassis. Z moves or swaps.");
-            lineText(1,9,"Start sends the formation to battle.");
-            lineText(1,12,"Units redeploy free after each wave.");
-            lineText(1,14,"X buys base works and fleet upgrades.");
-            lineText(1,16,"C opens the armory for kits and refit.");
-            lineText(1,19,"Hold the midfield relay alone for +2.");
-            lineText(1,21,terrainNote[t]);
-            lineText(1,24,"C briefing     A deploy     X mute");
-        } else {
-            panel(8,6,304,32,accent[race]);
-            lineText(2,1,dispatches[race][node].call);
-            lineText(2,3,locales[t]);
-            panel(4,94,312,124,accent[race]);
-            lineText(1,12,objective[node]);
-            lineText(1,14,terrainNote[t]);
-            lineText(1,16,captain[race]);
-            lineText(1,18,dispatches[race][node].dispatch);
-            textRow(1,20,guidance(race) ? dispatches[race][node].reply : " ",38);
-            textRow(1,23,*message ? message : guidance(race) ?
-                    "X mute guidance     C field manual" : "X enable guidance",38);
-            lineText(1,25,"A deploy       B return to orbit");
-        }
-    } else if (screen == CINEMA) {
+    backdropMotion(frame,screen==FIELD || screen==RESULT);
+    switch (screen) {
+    case TITLE:
+        box(53,194,214,26);
+        uiText(63,203,194,UI_TITLE,UI_CENTER,"Black Iris / Press Start");break;
+    case FLEET: registry();break;
+    case CHART: case FLIGHT: navigation();break;
+    case BRIEF: transmission();break;
+    case CINEMA:
         cinematic(race,reel,(unsigned)travel);
-        panel(0,0,320,22,accent[race]); panel(0,187,320,37,accent[race]);
-        lineText(1,1,reel ? "BLACK IRIS / EXTRACTION" : "FLIGHT DECK / LAUNCH CONTROL");
-        textRow(1,24,fleetName[race],20);
-        lineText(24,24,"START SKIP");
-        textRow(1,26,reel ? (travel<65 ? "Iris fracture / hold your heading" : "Clear of debris / signal restored")
-                   : (travel<76 ? "Rails live / departure authorized" : "Free flight / orbital insertion"),38);
-    } else if (screen == LOADOUT) {
-        static const char *const counters[3][KINDS] = {
-            {"Burst downs light scouts and broods", "Plate blunts repeated light volleys", "Range punishes slow siege lines",
-             "Pair with a plated frontline", "Screen the Ram to build siege power"},
-            {"Shield absorbs the opening barrage", "Arcs punish a packed formation", "Charged volleys crack plated units",
-             "Keep close to the opening shield wall", "Bring against shields and plating"},
-            {"Two bodies overwhelm single shots", "Recovery outlasts light skirmishers", "Splash trades up against a cluster",
-             "Keep wounded brood near the Moth", "Every third strike breaks the line"}};
-        panel(5,3,310,31,accent[race]);
-        textRow(1,1,units[race][kind].name,20);
-        textRow(21,1,variant ? kitName[race][kind] : "STANDARD PATTERN",17);
-        lineText(1,3,"ARMORY  /  HIRE");
-        number(16,3,unitCost(race,kind,variant));
-        lineText(22,3,"TREASURY");
-        number(33,3,game.credits[0]);
-        panel(5,36,115,87,accent[race]);
-        panel(124,36,191,87,accent[race]);
-        armoryCard(race,kind,variant,(frame>>3)&7);
-        panel(5,125,310,94,accent[race]);
-        textRow(1,16,variant ? kitInfo[race][kind] : units[race][kind].ability,38);
-        textRow(1,18,counters[race][kind],38);
-        textRow(1,20,*message ? message : "Refit: price difference +2 / min 2",38);
-        textRow(1,22,(game.kits & (1<<kind)) ? "Up/down / switch standard or kit" :
-                kind>=3 ? "Locked kit / clear gauntlet contract" :
-                kind==2 ? "Locked kit / clear second contract" : "Locked kit / clear first contract",38);
-        lineText(1,24,"X refit cell   A equip   B return");
-        lineText(1,26,"Left/right browse   Cycle in ticks");
-    } else if (screen == FIELD) {
-        arena(column, row, !game.fighting);
-        effectsDraw();
-        hud();
-    } else if (screen == RESULT) {
-        arena(column, row, 0);
-        effectsDraw();
-        int win = outcome() == 1;
-        panel(4,56,312,116,accent[race]);
-        lineText(1,8,win ? "OPERATION COMPLETE" : outcome()==2 ? "MUTUAL DESTRUCTION" : "OPERATION LOST");
-        textRow(1,11,skirmish ? locales[locale] : dispatches[race][node].call,38);
-        textRow(1,13,win && !skirmish ? dispatches[race][node].debrief :
-                outcome()==2 ? "Neither side controls the field." :
-                win ? "Enemy command core destroyed." : "Regroup and revise your formation.",38);
-        textRow(1,15,win && !skirmish ? reward[node] : "",38);
-        textRow(1,17,*message ? message : "",38);
-        lineText(1,19,dirtyLog ? "A retry save    Start return" : "Start / return to orbit");
-    } else {
-        panel(14, 24, 292, 172, accent[race]);
-        lineText(3, 4, screen == WORKS ? "BASE WORKS / PROCUREMENT" : "COMMAND / MATCH PAUSED");
-        static char *works[] = {"Outer sentry", "Inner battery", "Requisition relay", "Hull mesh", "Fire control"};
-        static char *commands[] = {"Resume operation", "Save checkpoint", "Load checkpoint",
-                                   "Return to orbit"};
-        for (int i = 0; i < (screen == WORKS ? 5 : 4); i++) {
-            int y = 6 + 2 * i;
-            lineText(3, y, choice == i ? ">" : " ");
-            lineText(5, y, screen == WORKS ? works[i] : commands[i]);
-            if (screen == WORKS) {
-                int level = i < 2 ? game.fort[0][i].level : i == 2 ? game.income[0] : game.tech[0][i-3];
-                lineText(23, y, "L");
-                number(24, y, level);
-                if (level < (i<3 ? 3 : 2))
-                    number(31, y, price(0, i));
-                else
-                    lineText(31, y, "MAX");
-            }
-        }
-        if (screen == WORKS) {
-            lineText(3, 17, "REQ");
-            number(7, 17, game.credits[0]);
-            if (choice < 2) {
-                textRow(13,17,"HP ",3);
-                number(16,17,game.fort[0][choice].hp);
-                textRow(19,17," BOUNTY",9);
-                number(28,17,2*(choice+1)+2*game.fort[0][choice].level);
-                textRow(31,17," ",3);
-            } else if (choice==2) {
-                textRow(13,17,"PER WAVE",15);
-                number(28,17,6+2*game.income[0]); textRow(31,17," ",3);
-            } else {
-                textRow(13,17,choice==3 ? "+2 HULL PER RANK" : "-2 TICKS PER VOLLEY",21);
-            }
-        }
-        textRow(3, 19, message, 34);
-        lineText(3, 22, screen == WORKS ? "A UPGRADE       B RETURN" : "A SELECT        B RETURN");
+        box(0,0,320,23);box(0,187,320,37);
+        left(12,7,218,UI_TITLE,reel?"Black Iris extraction":"Carrier departure");
+        right(231,8,76,UI_LABEL,reel?"RECOVERY":"FLIGHT DECK");
+        left(12,194,192,UI_VALUE,fleetName[race]);right(219,194,88,UI_HINT,"Start to skip");
+        left(12,209,295,UI_BODY,reel?(travel<65?"Iris fracture / Hold your heading":"Clear of debris / Signal restored"):
+             (travel<76?"Rails live / Departure authorized":"Free flight / Orbital insertion"));break;
+    case LOADOUT: armory();break;
+    case FIELD: arena(column,row,!game.fighting);effectsDraw();hud();break;
+    case RESULT: {
+        arena(column,row,0);effectsDraw();int win=outcome()==1;
+        box(14,54,292,121);cockpitSeal(25,62);
+        left(52,66,242,UI_TITLE,win?"Operation complete":outcome()==2?"Mutual destruction":"Operation lost");
+        left(26,85,268,UI_LABEL,skirmish?locales[locale]:dispatches[race][node].call);
+        left(26,99,268,UI_BODY,win&&!skirmish?dispatches[race][node].debrief:outcome()==2?"Neither side controls the field.":
+             win?"Enemy command core destroyed.":"Regroup and revise your formation.");
+        left(26,114,268,UI_VALUE,win&&!skirmish?reward[node]:"");
+        left(26,133,268,UI_LABEL,message);
+        left(26,156,268,UI_HINT,dirtyLog?"A retry save     Start return":"Start to return to orbit");break;
+    }
+    case WORKS: case COMMAND: commands();break;
     }
 }
 int main(void) {

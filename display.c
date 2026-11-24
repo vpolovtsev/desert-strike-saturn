@@ -1,4 +1,5 @@
 #include "chassis_art.h"
+#include "atmosphere.h"
 #define BASE_ART 0x6a000
 #define ROAD_ART 0x76000
 /* The two gaps straddling effects/ground hold 36 four-bit directional frames.
@@ -12,15 +13,17 @@
 #define PROP_BYTES 1376
 extern const Uint16 biomeProps[];
 extern const Uint16 meridianTurns[];
-extern const Uint16 buildings[], roads[];
+extern const Uint16 installationSpans[], roads[];
 #define LANDMARK_BASE 0x5c400
-#define LANDMARK_BYTES (32+2*80*64/2)
+#define LANDMARK_BYTES (32+2*56*64/2)
 extern const Uint16 fieldLandmarks[];
 typedef char ChassisVramBounds[(CHASSIS_VRAM+3*KINDS*CHASSIS_BYTES<=LANDMARK_BASE &&
-                                LANDMARK_BASE+3*LANDMARK_BYTES<=TURN_A) ? 1 : -1];
-extern const unsigned char pictures[];
+                                LANDMARK_BASE+3*LANDMARK_BYTES<=SKY_BASE &&
+                                SKY_BASE+SKY_COUNT*SKY_BYTES<=TURN_A) ? 1 : -1];
+extern const Uint32 vistaPack[];
+extern const Uint32 portraitPorts[];
 extern const unsigned char slipwayPlate[], irisPlate[];
-static void orbitalPlate(const unsigned char *data) {
+static void unpackPlate(const unsigned char *data,int mirror) {
     const Uint16 *colors=(const Uint16 *)data;
     const unsigned char *p=data+512;
     volatile Uint16 *base=(volatile Uint16 *)VDP2_VRAM_A0;
@@ -40,6 +43,7 @@ static void orbitalPlate(const unsigned char *data) {
             } else for (int i=0;i<n;i++) *dst++=colors[*p++];
             x+=n;
         }
+        if (mirror) for (int x=320;x<512;x++) base[y*512+x]=base[y*512+639-x];
     }
 }
 extern void sectorBackdrop(void);
@@ -59,8 +63,7 @@ void art(int id) {
     slTVOff();
     slSynch();
     revealArt = 1;
-    Uint16 colors[256];
-    slBitMapNbg1(COL_TYPE_32768, BM_512x256, (void *)VDP2_VRAM_A0);
+    slBitMapNbg1(COL_TYPE_32768,BM_512x256,(void *)VDP2_VRAM_A0);
     slPriorityNbg1(1);
     slPrioritySpr0(4);
     slPriorityNbg0(7);
@@ -69,22 +72,18 @@ void art(int id) {
         sectorBackdrop();
         return;
     }
-    if (id>=5) {
-        orbitalPlate(id==5 ? slipwayPlate : irisPlate);
+    if (id>=7) {
+        unpackPlate((const unsigned char *)portraitPorts+portraitPorts[id-7],0);
         return;
     }
-    const unsigned char *paletteBytes = pictures + id * (512 + 320 * 224),
-                        *pix = paletteBytes + 512;
-    for (int i = 0; i < 256; i++)
-        colors[i] = (paletteBytes[i * 2] << 8) | paletteBytes[i * 2 + 1];
-    volatile Uint16 *v = (volatile Uint16 *)VDP2_VRAM_A0;
-    for (int y = 0; y < 224; y++) {
-        for (int x = 0; x < 320; x++)
-            v[y * 512 + x] = colors[*pix++];
-        /* Mirrored extension keeps panning inside initialized bitmap pixels. */
-        for (int x = 320; x < 512; x++)
-            v[y * 512 + x] = v[y * 512 + 639 - x];
+    if (id>=5) {
+        unpackPlate(id==5 ? slipwayPlate : irisPlate,0);
+        return;
     }
+    unpackPlate((const unsigned char *)vistaPack+vistaPack[id],id!=0);
+}
+void backdropMotion(unsigned frame,int inField) {
+    atmosphere(currentArt,frame,camera,inField);
 }
 void present(void) {
     slSynch();
@@ -126,19 +125,6 @@ static void slab(int u, int v, int w, int d, int h, int z, Uint16 top, Uint16 le
     quad(b, c, project(u, v + d, z), project(u + w, v + d, z), left, depth);
     tile(u, v, w, d, z + h, top, depth - 1);
 }
-void number(int x, int y, int n) {
-    char t[4] = "   ";
-    if (n < 0)
-        n = 0;
-    if (n > 999)
-        n = 999;
-    if (n >= 100)
-        t[0] = '0' + n / 100;
-    if (n >= 10)
-        t[1] = '0' + n / 10 % 10;
-    t[2] = '0' + n % 10;
-    lineText(x, y, t);
-}
 static int absval(int n) { return n < 0 ? -n : n; }
 void paintUnits(void) {
     static int resident;
@@ -160,8 +146,15 @@ void paintUnits(void) {
     v=(volatile Uint16 *)(SpriteVRAM+LANDMARK_BASE);
     for (int i=0;i<3*LANDMARK_BYTES/2;i++) v[i]=fieldLandmarks[i];
     v = (volatile Uint16 *)(SpriteVRAM + BASE_ART);
-    for (int i = 0; i < 9 * 56 * 48; i++)
-        v[i] = buildings[i];
+    /* Opaque RGB555 words are literals; every low word is a transparent
+       span. Expand directly to its native slot, including every clear pixel. */
+    const Uint16 *src=installationSpans;
+    volatile Uint16 *end=v+9*56*48;
+    while (v<end) {
+        Uint16 word=*src++;
+        if (word&0x8000) *v++=word;
+        else do { *v++=0; } while (--word);
+    }
     v = (volatile Uint16 *)(SpriteVRAM + ROAD_ART);
     for (int i = 0; i < 6 * 32 * 64; i++)
         v[i] = roads[i];
@@ -359,9 +352,9 @@ static void installation(int u,int loc) {
     int addr=LANDMARK_BASE+loc*LANDMARK_BYTES;
     int pose=(game.tick>>4)&1;
     SPRITE spr={0};
-    spr.PMOD=0x88; spr.SIZE=(10<<8)|64;
-    spr.SRCA=(addr+32+pose*2560)/8; spr.COLR=addr/8;
-    spr.XA=p.u-160-40; spr.YA=p.v-112-56;
+    spr.PMOD=0x88; spr.SIZE=(7<<8)|64;
+    spr.SRCA=(addr+32+pose*(56*64/2))/8; spr.COLR=addr/8;
+    spr.XA=p.u-160-28; spr.YA=p.v-112-56;
     slSetSprite(&spr,depthAt(pos)*65536);
 }
 static void irisGrid(int u) {

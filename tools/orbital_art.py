@@ -57,39 +57,18 @@ def iris():
             a=np.where((r<28)[...,None],tint((9,7,17),1)+tint((38,16,35),np.exp(-(28-r)/3.1)),a)
     return a
 
+from plate_codec import pack as pack_plate
+
 def encode(name,a):
     a[:23]=0;a[187:]=0
     im=Image.fromarray(np.uint8(np.clip(a,0,255))).quantize(colors=112,method=Image.Quantize.MEDIANCUT,dither=Image.Dither.NONE)
     out=bytearray(); pal=im.getpalette()+[0]*768
     for i in range(256):
         r,g,b=pal[3*i:3*i+3];out+=struct.pack('>H',0x8000|(r>>3)|((g>>3)<<5)|((b>>3)<<10))
-    # Row-bounded LZ: offsets address rendered pixels, not bytes. The SH-2
-    # decodes straight to the strided bitmap; no dictionary or scratch image.
-    pix=im.tobytes(); table={}
-    for row in range(H):
-        i=row*W; end=i+W; literals=bytearray()
-        def flush():
-            if literals: out.append(len(literals)-1);out.extend(literals);literals.clear()
-        while i<end:
-            key=pix[i:i+4]; length=0; start=i
-            for prev in reversed(table.get(key,())):
-                if i-prev>65535:break
-                limit=min(end-i,130);n=0
-                while n<limit and pix[prev+n]==pix[i+n]:n+=1
-                if n>length: length,dist=n,i-prev
-                if n==limit:break
-            if length>=4:
-                flush();out.extend((128+length-3,dist>>8,dist&255));i+=length
-            else:
-                literals.append(pix[i]);i+=1
-                if len(literals)==128:flush()
-            for j in range(start,i):
-                entries=table.setdefault(pix[j:j+4],[]);entries.append(j)
-                if len(entries)>8:del entries[0]
-        flush()
-    (ROOT/'assets'/f'{name}.lz').write_bytes(out)
+    data=pack_plate(out,im.tobytes())
+    (ROOT/'assets'/f'{name}.lz').write_bytes(data)
     qa=ROOT/'build/qa';qa.mkdir(parents=True,exist_ok=True)
-    im.save(qa/f'{name}-plate.png');print(name,len(out))
+    im.save(qa/f'{name}-plate.png');print(name,len(data))
 
 if __name__=='__main__':
     encode('slipway',departure());encode('iris',iris())

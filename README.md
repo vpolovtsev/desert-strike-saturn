@@ -4,7 +4,7 @@
 
 ## Play
 
-Run `play.cmd` from the repository on Windows, or extract `build/Desert-Strike-Black-Iris.zip` and open **`game.cue`** in a Saturn emulator. Keep the ISO and **seven** numbered WAVs alongside it. Opening the ISO alone omits the soundtrack.
+Run `play.cmd` from the repository on Windows, or extract `build/Desert-Strike-Black-Iris-Flightdeck.zip` and open **`game.cue`** in a Saturn emulator. Keep the ISO and **seven** numbered WAVs alongside it. Opening the ISO alone omits the soundtrack.
 
 Press **Start** at the title. **Left/Right** selects a fleet, **Up/Down** switches Campaign / Free Skirmish, **X** toggles that faction's guidance, and **C** restores the last battle checkpoint. In skirmish, shoulders choose the theater; every chassis and kit is available. In campaign, **Start** opens the navigation chart.
 
@@ -60,7 +60,11 @@ Use **Y → Save checkpoint** during deployment or battle. **Load checkpoint** r
 
 VDP1 draws the perspective carrier fly-through, breaking Iris rings and three faction hulls as real-time textured polygons. VDP2 supplies original orbital plates. On the ground all 15 chassis have **eight primary poses** packed to four bits per pixel; the first three Meridian machines also retain four-pose directional banks. The three shore installations are a wind survey station, an orrery and a spore nursery. The radar updates changed pixels rather than repainting the full display. The armory uses the actual combat palette and poses, not separate illustrations.
 
-Art recipes: `tools/wing_art.py`, `second_signal_models.py`, `meridian_art.py`, `landmarks.py`, `orbital_art.py`, `sector_art.py`, `field_ground.py` and `biome_props.py` (all under `tools/`). The cover illustration and `tools/signal_title.py` typography recipe are retained; the illustration uses locally run [Z-Image-Turbo](https://huggingface.co/Tongyi-MAI/Z-Image-Turbo) (Apache-2.0 model). Normal builds use checked-in media and require no models or network.
+The registry shows each flagship turning in its home berth: the Union's industrial drydock, the Court's stained-glass observatory and the Choir's luminous seed vault. Hulls use native VDP1 Gouraud lighting and textured bevels. The launch camera banks past inspection galleries and lit deck rails; the Iris breaks into engraved, independently turning segments. Atmospheric sprites drift at different speeds behind the battlefield even when the camera is stationary.
+
+The interface follows the commanded fleet, not the theater. Survey brass, Court gilt and Choir shellwork frame the same controls. Original proportional mixed-case text, separate display capitals and right-aligned tabular figures replace the fixed character grid.
+
+Art recipes live under `tools/`: `portrait_ports.py`, `sky_objects.py`, `shipyard_materials.py`, `wing_art.py`, `second_signal_models.py`, `meridian_art.py`, `landmarks.py`, `orbital_art.py`, `sector_art.py`, `field_ground.py` and `biome_props.py`. `plate_codec.py` and `installation_spans.py` pack the native images losslessly. The cover illustration and `tools/signal_title.py` typography recipe are retained; the illustration uses locally run [Z-Image-Turbo](https://huggingface.co/Tongyi-MAI/Z-Image-Turbo) (Apache-2.0 model). Normal builds use checked-in media and require no models or network.
 
 Original interface and weapon sounds play on SCSP voices beneath seven stereo 44.1 kHz CD tracks.
 

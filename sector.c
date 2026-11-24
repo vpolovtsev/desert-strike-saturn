@@ -29,8 +29,14 @@ static const Point fix[] = {{64,84},{159,63},{264,73},{109,126},{218,124},
 static const int radius[] = {19,21,26,14,16,12,12,12,4};
 static const int sine[32] = {0,50,98,142,181,213,237,251,256,251,237,213,181,142,98,50,
                              0,-50,-98,-142,-181,-213,-237,-251,-256,-251,-237,-213,-181,-142,-98,-50};
+/* Angles use eight fractional bits per table step. */
+static int shipSin(int phase) {
+    int i=(phase>>8)&31, f=phase&255;
+    return sine[i]+((sine[(i+1)&31]-sine[i])*f>>8);
+}
 typedef struct { int x,y,z; } Vertex;
 static void face(Vertex a, Vertex b, Vertex c, Vertex d, int color, int depth) {
+    if (depth<1) depth=1; else if (depth>510) depth=510;
     SPRITE q = {0}; q.CTRL=4; q.PMOD=0xc0; q.COLR=color;
     q.XA=a.x-160; q.YA=a.y-112; q.XB=b.x-160; q.YB=b.y-112;
     q.XC=c.x-160; q.YC=c.y-112; q.XD=d.x-160; q.YD=d.y-112;
@@ -38,15 +44,18 @@ static void face(Vertex a, Vertex b, Vertex c, Vertex d, int color, int depth) {
 }
 static void stroke(int x,int y,int u,int v,int col,int depth) {
     SPRITE q={0}; q.CTRL=6; q.PMOD=0xc0; q.COLR=col;
+    if (depth<1) depth=1; else if (depth>510) depth=510;
     q.XA=x-160; q.YA=y-112; q.XB=u-160; q.YB=v-112;
     slSetSprite(&q,depth*65536);
 }
 
 typedef struct { int x,y,cs,sn,scale,bank; } View;
 static Vertex projectShip(const View *v,int x,int y,int z) {
-    int cross=(x*v->sn+y*v->cs)>>8, up=z+((y*v->bank)>>8);
-    Vertex p={v->x+(((x*v->cs-y*v->sn)*v->scale)>>16),
-              v->y+(((cross-up*2)*v->scale)>>9),cross+up};
+    /* Preserve fractional depth through projection, instead of rounding to
+       model units and skipping native pixels during a slow turn. */
+    int cross=x*v->sn+y*v->cs, up=z*256+y*v->bank;
+    Vertex p={v->x+(((x*v->cs-y*v->sn)*v->scale+32768)>>16),
+              v->y+(((cross-2*up)*v->scale+65536)>>17),(cross+up+128)>>8};
     return p;
 }
 /* The hulls are lofted along X.  Their end caps matter when the ship turns
@@ -59,24 +68,34 @@ typedef struct { Uint16 top,side,belly,trim; } Finish;
 #define HULL_FINISHES 8
 #define HULL_CLUT (HULL_VRAM + HULL_PATTERNS*128)
 #define HULL_END (HULL_CLUT + HULL_FINISHES*4*32)
+#define HULL_GOURAUD 0x67e00
+#define HULL_GOURAUD_END (HULL_GOURAUD+64*8)
 typedef char HullVramBounds[(HULL_VRAM%8 == 0 && HULL_CLUT%8 == 0 &&
-                             HULL_END <= 0x68000) ? 1 : -1];
+                             HULL_END <= HULL_GOURAUD &&
+                             HULL_GOURAUD_END <= 0x68000) ? 1 : -1];
 enum { SKIN0, SKIN1, SKIN2, GLASS0, GLASS1, GLASS2, GOLD, ENGINE };
-static void hullFace(Vertex a,Vertex b,Vertex c,Vertex d,int pattern,int palette,int depth) {
-    SPRITE q={0}; q.CTRL=2; q.PMOD=0x88;
-    q.SRCA=(HULL_VRAM+pattern*128)/8;
-    q.COLR=(HULL_CLUT+palette*32)/8;
-    q.SIZE=(2<<8)|16;
+enum { GALLERY, DECK, GIRDER, PETAL, YARD_BASE=0x61000, YARD_BYTES=2816 };
+typedef char YardSlot[(YARD_BASE+YARD_BYTES<=0x61c00)?1:-1];
+extern const Uint16 yardMaterials[];
+static void textured(Vertex a,Vertex b,Vertex c,Vertex d,int tex,int clut,int size,int depth,int table) {
+    if (depth<1) depth=1; else if (depth>510) depth=510;
+    SPRITE q={0}; q.CTRL=2; q.PMOD=0xc8; /* opaque RGB CLUT, no end codes */
+    if (table>=0) { q.PMOD|=4; q.GRDA=(HULL_GOURAUD+table*8)/8; }
+    q.SRCA=tex/8; q.COLR=clut/8; q.SIZE=size;
     q.XA=a.x-160; q.YA=a.y-112; q.XB=b.x-160; q.YB=b.y-112;
     q.XC=c.x-160; q.YC=c.y-112; q.XD=d.x-160; q.YD=d.y-112;
     slSetSprite(&q,depth*65536);
 }
+static void hullFace(Vertex a,Vertex b,Vertex c,Vertex d,int pattern,int palette,int depth,int table) {
+    textured(a,b,c,d,HULL_VRAM+pattern*128,HULL_CLUT+palette*32,0x210,depth,table);
+}
 static int hullPattern(int material,int section,int facet) {
+    int inset=(section==2 || section==5) && facet!=0;
     if (material==ENGINE) return 3;
     if (material>=GLASS0 && material<=GLASS2) return 2;
-    if (material==SKIN2) return 6+((section+facet)&1);
-    if (material==SKIN1 || material==GOLD) return 4+((section+facet)&1);
-    return (section+facet)&1;
+    if (material==SKIN2) return inset?7:6;
+    if (material==SKIN1 || material==GOLD) return inset?5:4;
+    return inset?1:0;
 }
 
 static int facing(Vertex a,Vertex b,Vertex c) {
@@ -104,10 +123,10 @@ static void cap(Vertex *r,int rear,int color,int material,int textured) {
         else panel3(e,f,r[4],r[5],color,0);
     } else {
         int palette=material*4+(rear?3:1), pattern=hullPattern(material,0,3);
-        if (facing(a,b,d)) hullFace(a,b,c,d,pattern,palette,260-(a.z+b.z+c.z+d.z)/8);
+        if (facing(a,b,d)) hullFace(a,b,c,d,pattern,palette,260-(a.z+b.z+c.z+d.z)/8,-1);
         if (rear) { b=f; c=a; d=r[0]; a=e; }
         else { a=e; b=f; c=r[4]; d=r[5]; }
-        if (facing(a,b,d)) hullFace(a,b,c,d,pattern,palette,260-(a.z+b.z+c.z+d.z)/8);
+        if (facing(a,b,d)) hullFace(a,b,c,d,pattern,palette,260-(a.z+b.z+c.z+d.z)/8,-1);
     }
 }
 static void hull(const View *v,const Rib *r,int count,int offset,Finish coat,int material) {
@@ -120,15 +139,21 @@ static void hull(const View *v,const Rib *r,int count,int offset,Finish coat,int
         for (int k=0;k<6;k++) {
             Vertex a=prev[k],b=next[k],c=next[(k+1)%6],d=prev[(k+1)%6];
             if (!facing(a,b,d)) continue;
-            /* A fixed light above and to the left moves across the turning
-               facets, rather than tinting the entire ship by faction. */
-            int light=k==0 ? 2 : k==3 ? -2 :
-                ((k==1 || k==2 ? v->cs : -v->cs)+v->sn/2)/128;
-            int shade=light>=2?0:light>=0?1:light>=-1?2:3;
+            /* Each bevel has a different world-space normal. Rotate the
+               directional light with the ship; top and underside retain fill. */
+            int side=(v->cs*3+v->sn*2)/4;
+            int light=k==0?190:k==3?-190:
+                (k==1?side+80:k==2?side-70:k==4?-side-70:-side+80);
+            int shade=light>150?0:light>15?1:light>-120?2:3;
             int ink=shade==0?coat.top:shade==1?coat.side:shade==2?coat.trim:coat.belly;
             int depth=260-(a.z+b.z+c.z+d.z)/8;
-            if (v->scale>180)
-                hullFace(a,b,c,d,hullPattern(material,j,k),material*4+shade,depth);
+            if (v->scale>180) {
+                int level=(light+256)*15/512;
+                int gradient=k==0?0:k==3?3:(k<3?1:2);
+                if (level<0) level=0; else if (level>15) level=15;
+                hullFace(a,b,c,d,hullPattern(material,j,k),material*4+1,
+                         depth,gradient*16+level);
+            }
             else face(a,b,c,d,ink,depth);
         }
         if (j==count-1) cap(next,0,coat.side,material,v->scale>180);
@@ -212,6 +237,8 @@ static void hullArtInit(void) {
         &skin[0],&skin[1],&skin[2],&glass[0],&glass[1],&glass[2],&gold,&engine
     };
     if (initialized) return;
+    volatile Uint16 *wall=(volatile Uint16 *)(SpriteVRAM+YARD_BASE);
+    for (int i=0;i<YARD_BYTES/2;i++) wall[i]=yardMaterials[i];
     volatile Uint16 *tex=(volatile Uint16 *)(SpriteVRAM+HULL_VRAM);
     for (int p=0;p<HULL_PATTERNS;p++)
         for (int y=0;y<16;y++)
@@ -230,6 +257,17 @@ static void hullArtInit(void) {
                             hullChannel((color>>10)&31,delta[i]));
         }
     }
+    /* Immutable VDP1 RGB offsets: 16 is neutral. Four bevel gradients
+       share sixteen directional light levels; A/B precede C/D on a loft. */
+    volatile Uint16 *gouraud=(volatile Uint16 *)(SpriteVRAM+HULL_GOURAUD);
+    for (int g=0;g<4;g++) for (int level=0;level<16;level++)
+        for (int corner=0;corner<4;corner++) {
+            int upper=g==0 || (g==1 && corner<2) || (g==2 && corner>=2);
+            int value=9+level+(upper?2:-2);
+            *gouraud++=RGB(hullChannel(value,upper?2:-1),
+                           hullChannel(value,0),
+                           hullChannel(value,upper?-1:2));
+        }
     initialized=1;
 }
 static void surface(const View *v,int x1,int y1,int z1,int x2,int y2,int z2,
@@ -254,7 +292,7 @@ static void drawShip(int race,int x,int y,int scale,int yaw,int tilt,unsigned fr
     static const Rib prong[]={{-24,0,2,2,2},{-17,0,3,4,4},{-4,0,4,3,4},
                               {13,0,6,2,3},{30,0,9,1,1}};
     static const Rib gland[]={{-7,0,3,1,1},{-3,0,4,3,3},{3,0,4,3,3},{8,0,3,1,1}};
-    View v={x,y,sine[(yaw+8)&31],sine[yaw&31],scale,tilt};
+    View v={x,y,shipSin(yaw+8*256),shipSin(yaw),scale,tilt};
     hull(&v,body[race],7,0,skin[race],SKIN0+race);
     hull(&v,bridge[race],5,0,glass[race],GLASS0+race);
     /* Dark transverse frames break the canopy into individual panes. */
@@ -266,6 +304,17 @@ static void drawShip(int race,int x,int y,int scale,int yaw,int tilt,unsigned fr
         for (int side=-1;side<=1;side+=2) {
             surface(&v,-21,side*6,0,-25,side*18,1,-8,side*20,1,9,side*6,1,skin[0].side);
             hull(&v,pod,6,side*18,engine,ENGINE);
+            if (scale>180) {
+                /* Armoured upper nacelle, recessed intake and exhaust lip. */
+                surface(&v,-27,side*15,4,-23,side*14,7,
+                        -8,side*14,7,0,side*16,4,skin[0].top);
+                surface(&v,-25,side*22,1,-25,side*22,4,
+                        -12,side*22,4,-9,side*21,1,skin[0].belly);
+                surface(&v,-29,side*15,-2,-29,side*21,-2,
+                        -29,side*21,2,-29,side*15,2,RGB(6,16,19));
+                surface(&v,3,side*16,-1,3,side*20,-1,
+                        3,side*20,2,3,side*16,2,RGB(4,9,11));
+            }
             /* Raised tail fins and narrow warning bars, not whole orange panels. */
             surface(&v,-26,side*17,4,-23,side*18,13,-13,side*18,10,-10,side*17,4,skin[0].side);
             surface(&v,-20,side*10,2,-18,side*15,2,-16,side*15,2,-18,side*10,2,RGB(28,16,5));
@@ -283,6 +332,9 @@ static void drawShip(int race,int x,int y,int scale,int yaw,int tilt,unsigned fr
             surface(&v,-17,side*5,1,-22,side*21,3,-4,side*20,4,14,side*5,2,gold.side);
             hull(&v,prong,5,side*21,gold,GOLD);
             surface(&v,-15,side*20,5,-10,side*22,15,3,side*21,14,11,side*19,6,gold.trim);
+            if (scale>180)
+                surface(&v,-10,side*22,15,-8,side*24,11,
+                        4,side*23,10,3,side*21,14,gold.top);
         }
         /* A segmented, free-standing aureole around the raised bridge. */
         for (int i=0;i<32;i+=2) {
@@ -290,12 +342,32 @@ static void drawShip(int race,int x,int y,int scale,int yaw,int tilt,unsigned fr
             Vertex b=projectShip(&v,sine[(i+10)&31]*17/256,sine[(i+2)&31]*13/256,14);
             stroke(a.x,a.y,b.x,b.y,gold.top,260-(a.z+b.z)/4);
         }
+        if (scale>180) {
+            int lift=18+shipSin((int)(frame%128)*64)/128;
+            Vertex top=projectShip(&v,2,0,lift+7);
+            Vertex left=projectShip(&v,-3,-3,lift);
+            Vertex right=projectShip(&v,7,3,lift);
+            Vertex front=projectShip(&v,7,-3,lift);
+            Vertex bottom=projectShip(&v,2,0,lift-5);
+            panel3(top,left,front,front,glass[1].top,1);
+            panel3(top,front,right,right,gold.top,1);
+            panel3(bottom,front,left,left,gold.trim,1);
+            panel3(bottom,right,front,front,glass[1].side,1);
+        }
     } else {
         /* Unequal swept fins make the Choir readable even in silhouette. */
         surface(&v,-24,-7,0,-30,-27,1,-10,-30,2,18,-8,2,skin[2].side);
         surface(&v,-22,7,0,-27,23,-1,-7,25,1,20,8,2,skin[2].trim);
         for (int side=-1;side<=1;side+=2) {
             int tip=side<0?27:23;
+            if (scale>180) {
+                int flex=shipSin((int)(frame%128)*64+side*512)/80;
+                /* A hinged inner membrane follows the raised shell ribs. */
+                surface(&v,-18,side*9,3,-22,side*(tip-5),3+flex,
+                        2,side*(tip-4),4+flex,12,side*9,4,skin[2].trim);
+                surface(&v,-5,side*9,7,-2,side*11,9,
+                        4,side*11,9,7,side*9,7,glass[2].top);
+            }
             for (int j=0;j<3;j++) {
                 int bx=-20+j*8;
                 surface(&v,bx,side*8,3,bx-5,side*(tip-3),2,
@@ -306,7 +378,9 @@ static void drawShip(int race,int x,int y,int scale,int yaw,int tilt,unsigned fr
     }
 }
 void fleetShip(int race,unsigned frame) {
-    drawShip(race,162,89,635,(frame/10)&31,40+sine[(frame/4)&31]/4,frame);
+    hullArtInit();
+    drawShip(race,160,91+shipSin((frame&255)*32)/160,640,
+             28*256+(int)(frame&511)*16,32+shipSin((frame&255)*32)/5,frame);
 }
 static void linkPorts(int a,int b,int open,unsigned frame) {
     Point p=fix[a],q=fix[b]; int color=open?RGB(12,23,24):RGB(6,9,12);
@@ -343,7 +417,7 @@ void plotRoute(int race,int dock,int target,int travel,unsigned frame) {
         }
     }
     Point a=fix[dock],b=fix[target];
-    if (travel<0) { drawShip(race,a.u+4,a.v-11,130,28,36,frame); return; }
+    if (travel<0) { drawShip(race,a.u+4,a.v-11,130,28*256,36,frame); return; }
     int t=travel*256/FLIGHT_FRAMES, arch=(t*(256-t))>>8;
     int mix=t*t*(768-2*t)>>16, swell=arch*arch>>6;
     int scale=130+swell*6;
@@ -352,12 +426,13 @@ void plotRoute(int race,int dock,int target,int travel,unsigned frame) {
     /* Reserve the lower briefing panel for text throughout the enlarged pass. */
     int ceiling=153-(scale*64>>9);
     if (y>ceiling) y=ceiling;
-    drawShip(race,x,y,scale,((b.u<a.u?16:0)+28+(travel*8/FLIGHT_FRAMES))&31,
+    drawShip(race,x,y,scale,((b.u<a.u?16:0)+28)*256+
+             travel*8*256/FLIGHT_FRAMES,
              36,frame);
 }
 
-/* Cinematic camera looks down +Z. Clip at the near plane before projecting,
-   then confine the projected geometry to the caption-safe stage. */
+/* Clip at the near plane; VDP1 clips the projected geometry to the raster.
+   Caption and HUD panels must be opaque and drawn over the cinematic. */
 static int cineClamp(int n,int lo,int hi) {
     return n<lo?lo:n>hi?hi:n;
 }
@@ -379,6 +454,7 @@ static int cineReciprocal(int z) {
     }
     return cineInv[slot];
 }
+static int camX,camY,camRoll;
 static void cineQuad(Vertex a,Vertex b,Vertex c,Vertex d,int color,int texture) {
     Vertex in[4],out[5],p[5];
     int count=0,depth=0,xmin=32767,xmax=-32767,ymin=32767,ymax=-32767;
@@ -391,20 +467,24 @@ static void cineQuad(Vertex a,Vertex b,Vertex c,Vertex d,int color,int texture) 
     if (count<3) return;
     for (int i=0;i<count;i++) {
         int inv=cineReciprocal(out[i].z);
-        int x=160+((out[i].x*inv*120)>>15);
-        int y=105+((out[i].y*inv*120)>>15);
+        int vx=out[i].x+camX,vy=out[i].y+camY;
+        int x=160+(((vx-(vy*camRoll>>8))*inv*120)>>15);
+        int y=105+(((vy+(vx*camRoll>>8))*inv*120)>>15);
         if (x<xmin) xmin=x; if (x>xmax) xmax=x;
         if (y<ymin) ymin=y; if (y>ymax) ymax=y;
-        p[i].x=cineClamp(x,0,319); p[i].y=cineClamp(y,23,186);
+        p[i].x=cineClamp(x,-690,1010); p[i].y=cineClamp(y,-738,962);
         p[i].z=out[i].z;
         depth+=out[i].z;
     }
-    if (xmax<0 || xmin>319 || ymax<23 || ymin>186) return;
+    if (xmax<0 || xmin>319 || ymax<0 || ymin>223) return;
     depth=cineClamp(160+depth/(count*2),1,510);
     if (count==3) p[3]=p[2];
-    if (texture>=0)
-        hullFace(p[0],p[1],p[2],p[3],texture,ENGINE*4+1,depth);
-    else face(p[0],p[1],p[2],p[3],color,depth);
+    if (texture>=0) {
+        int clut=YARD_BASE+texture*800;
+        int light=texture==PETAL?8+(color&31)/5:8;
+        textured(p[0],p[1],p[2],p[3],clut+32,clut,
+                 texture==PETAL?0x418:0x818,depth,16+light);
+    } else face(p[0],p[1],p[2],p[3],color,depth);
     if (count==5) face(p[0],p[3],p[4],p[4],color,depth);
 }
 static Vertex cinePoint(int x,int y,int z) {
@@ -416,29 +496,37 @@ static void slipSection(int z,unsigned tick,int section) {
     int metal=RGB(8,13,17),edge=RGB(13,21,24);
     for (int side=-1;side<=1;side+=2) {
         int inner=side*94,outer=side*180;
-        cineQuad(cinePoint(inner,42,z),cinePoint(outer,42,z),
-                 cinePoint(outer,42,far),cinePoint(inner,42,far),metal,-1);
-        cineQuad(cinePoint(inner,42,z),cinePoint(inner,78,z),
-                 cinePoint(inner,78,far),cinePoint(inner,42,far),edge,-1);
-        cineQuad(cinePoint(side*115,40,z+12),cinePoint(side*164,40,z+12),
-                 cinePoint(side*164,40,far-12),cinePoint(side*115,40,far-12),
-                 metal,3);
+        cineQuad(cinePoint(inner,42,z),cinePoint(inner,42,far),
+                 cinePoint(outer,42,far),cinePoint(outer,42,z),metal,DECK);
+        cineQuad(cinePoint(inner,42,z),cinePoint(inner,42,far),
+                 cinePoint(inner,64,far),cinePoint(inner,64,z),edge,GIRDER);
         /* Paired inset runway lamps and their substantial mounting feet. */
         for (int j=0;j<2;j++) {
             int lamp=z+24+j*62;
-            int glow=((tick/7+section+j)&1)?RGB(20,30,31):RGB(8,19,24);
+            int glow=((tick/5+section*2+j)%8<2)?RGB(26,31,30):RGB(8,19,24);
             cineQuad(cinePoint(side*97,39,lamp),cinePoint(side*107,39,lamp),
                      cinePoint(side*107,39,lamp+18),cinePoint(side*97,39,lamp+18),
                      glow,-1);
         }
         /* Vertical baffles and dark recessed machinery bays. */
         cineQuad(cinePoint(side*120,-54,z),cinePoint(side*170,-54,z),
-                 cinePoint(side*170,42,z),cinePoint(side*120,42,z),metal,3);
+                 cinePoint(side*170,42,z),cinePoint(side*120,42,z),metal,GALLERY);
         cineQuad(cinePoint(side*112,-62,z),cinePoint(side*122,-62,z),
                  cinePoint(side*122,42,z),cinePoint(side*112,42,z),edge,-1);
+        /* Chamfered uprights have a side and a recessed longitudinal return. */
+        cineQuad(cinePoint(side*112,-62,z),cinePoint(side*104,-54,z+12),
+                 cinePoint(side*104,34,z+12),cinePoint(side*112,42,z),metal,-1);
+        cineQuad(cinePoint(side*104,-54,z+12),cinePoint(side*104,-54,far),
+                 cinePoint(side*104,34,far),cinePoint(side*104,34,z+12),
+                 RGB(5,9,13),GALLERY);
     }
     cineQuad(cinePoint(-122,-62,z),cinePoint(122,-62,z),
-             cinePoint(122,-53,z),cinePoint(-122,-53,z),edge,-1);
+             cinePoint(122,-53,z),cinePoint(-122,-53,z),edge,GIRDER);
+    cineQuad(cinePoint(-122,-62,z),cinePoint(-110,-72,z+12),
+             cinePoint(110,-72,z+12),cinePoint(122,-62,z),metal,-1);
+    cineQuad(cinePoint(-110,-72,z+12),cinePoint(-110,-72,z+25),
+             cinePoint(110,-72,z+25),cinePoint(110,-72,z+12),
+             RGB(5,9,13),-1);
     cineQuad(cinePoint(-78,-53,z-1),cinePoint(78,-53,z-1),
              cinePoint(78,-50,z-1),cinePoint(-78,-50,z-1),
              RGB(16,27,28),-1);
@@ -446,41 +534,50 @@ static void slipSection(int z,unsigned tick,int section) {
 static void irisRing(int z,int ring,unsigned tick) {
     int breakup=tick>48?(int)(tick-48):0;
     for (int i=0;i<12;i++) {
-        int a=(i*32/12+(int)tick/14+ring*3)&31;
-        int b=((i+1)*32/12+(int)tick/14+ring*3)&31;
-        int spin=((int)tick/6+i*7+ring*5)&31;
-        int tilt=breakup? (sine[spin]>90?12:sine[spin]<-90?-12:0):0;
+        int a=i*32*256/12+(int)tick*256/14+ring*3*256;
+        int b=(i+1)*32*256/12+(int)tick*256/14+ring*3*256;
+        int spin=(int)tick*256/6+(i*7+ring*5)*256;
+        int tilt=shipSin(spin)*(breakup<30?breakup:30)/640;
         int spread=breakup*(1+i%3)/5;
         int inner=76+spread,outer=103+spread;
-        int ca=sine[(a+8)&31],sa=sine[a],cb=sine[(b+8)&31],sb=sine[b];
-        int light=(i+ring+(int)tick/10)&3;
+        int ca=shipSin(a+8*256),sa=shipSin(a);
+        int cb=shipSin(b+8*256),sb=shipSin(b);
+        int light=(ca+cb-sa-sb+1024)/256;
         Vertex p=cinePoint(ca*inner/256,sa*inner/256,z-tilt);
         Vertex q=cinePoint(ca*outer/256,sa*outer/256,z+tilt);
         Vertex r=cinePoint(cb*outer/256,sb*outer/256,z+tilt);
         Vertex s=cinePoint(cb*inner/256,sb*inner/256,z-tilt);
-        int col=light==0?RGB(27,14,8):light==1?RGB(17,10,13):RGB(10,12,17);
-        cineQuad(p,q,r,s,col,-1);
+        int col=RGB(10+light*2,8+light,10+light/2);
+        cineQuad(q,r,s,p,col,PETAL);
         /* Thick, illuminated inner bevel exposes the fragment's depth. */
         Vertex u=cinePoint(ca*(inner+7)/256,sa*(inner+7)/256,z+18-tilt);
         Vertex v=cinePoint(cb*(inner+7)/256,sb*(inner+7)/256,z+18-tilt);
-        cineQuad(p,s,v,u,light==0?RGB(31,21,10):RGB(19,13,12),-1);
+        cineQuad(p,s,v,u,RGB(16+light*2,11+light,9+light/2),-1);
+        if (breakup) {
+            /* The fractured radial edge recedes with the same plate. */
+            Vertex w=cinePoint(ca*(outer-4)/256,sa*(outer-4)/256,z+18+tilt);
+            cineQuad(p,q,w,u,RGB(12,9,11),-1);
+        }
     }
 }
 void cinematic(int race,int scene,unsigned tick) {
     if (tick>=CINE_FRAMES) tick=CINE_FRAMES-1;
     hullArtInit();
+    camX=shipSin((int)tick*39)/12;
+    camY=shipSin((int)tick*27)/30;
+    camRoll=shipSin((int)tick*50)/8;
     for (int i=0;i<64;i++) cineZ[i]=0;
     if (!scene) {
         for (int i=0;i<4;i++) {
             int z=120+i*150-(int)tick*4;
             if (z+150>=64) slipSection(z,tick,i);
         }
-        int bank=sine[(tick/5)&31]/3;
+        int bank=shipSin((int)tick*49)/3;
         /* Start close to the ship's shoulder, peel off the carrier, then
            let it pull away. Keep the silhouette above the bright limb. */
-        int x=111+(int)tick/2+sine[(tick/8)&31]/20;
-        int y=103-(int)tick/17;
-        drawShip(race,x,y,570-(int)tick*2,22+(int)tick/16,bank,tick);
+        int x=115+(int)tick/2+shipSin((int)tick*32)/22;
+        int y=101-(int)tick/15;
+        drawShip(race,x,y,580-(int)tick*2,19*256+(int)tick*256/32,bank,tick);
     } else {
         int ascent=tick>105?(int)tick-105:0;
         for (int i=0;i<3;i++) {
@@ -490,7 +587,7 @@ void cinematic(int race,int scene,unsigned tick) {
         int x=117+sine[(tick/7)&31]/8+(int)tick/3;
         int y=117-ascent/2+sine[(tick/9)&31]/32;
         int scale=430+(int)tick/2;
-        drawShip(race,x,y,scale,24+(int)tick/21,
+        drawShip(race,x,y,scale,24*256+(int)tick*256/21,
                  sine[(tick/5+4)&31]/3,tick);
     }
 }
