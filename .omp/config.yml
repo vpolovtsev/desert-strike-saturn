@@ -1,0 +1,62 @@
+# The director stays in the main session; production staff are spawned on demand.
+goal:
+  enabled: true
+  continuationModes: [interactive, rpc]
+autoResume: false
+plan:
+  defaultOnStartup: false
+prewalk:
+  enabled: false
+  auto: "off"
+modelRoleStorage: project
+modelRoles:
+  default: openai-codex/gpt-6.2-astra:xhigh
+  plan: openai-codex/gpt-6.2-astra:xhigh
+  slow: openai-codex/gpt-6.2-astra:xhigh
+  coordinator: openai-codex/gpt-6.1-terra:high
+  task: openai-codex/gpt-6.1-terra:high
+  implementer: openai-codex/gpt-6.1-terra:high
+  review: openai-codex/gpt-6.1-terra:high
+  worker: openai-codex/gpt-6-luna:medium
+  media: openai-codex/gpt-6-luna:medium
+  smol: openai-codex/gpt-6-luna:medium
+  scout: openai-codex/gpt-6-luna:low
+  vision: openai-codex/gpt-6-luna:medium
+  critic: anthropic/claude-sonnet-5-5:high
+providers:
+  maxInFlightRequests:
+    ollama: 1
+tier:
+  subagent: none
+task:
+  maxConcurrency: 3
+  maxRecursionDepth: 1
+  maxRuntimeMs: 360000
+  completionProbe: false
+  # Avoid the inherited autonomous local workers and generic paid-provider routes.
+  disabledAgents: [abliteration, cloud-worker, local-coder, security-reviewer, sonic, worker]
+  softRequestBudget: 8
+  agentModelOverrides:
+    task: "@coordinator"
+    implementer: "@implementer"
+    scout: "@scout"
+    reviewer: "@review"
+  agentSoftRequestBudget:
+    saturn-worker: 8
+    saturn-media: 12
+    saturn-gameplay: 14
+    saturn-platform: 14
+    saturn-reviewer: 6
+    saturn-critic: 4
+    scout: 4
+    task: 12
+    implementer: 12
+    reviewer: 6
+  agentCompactionThresholdOverrides:
+    saturn-worker: "70%"
+    saturn-media: "70%"
+retry:
+  modelFallback: false
+  maxRetries: 2
+advisor:
+  enabled: false

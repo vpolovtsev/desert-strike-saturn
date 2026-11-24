@@ -60,3 +60,6 @@ The shipped WAVs are ready to play. The optional score generator in `tools/score
 Keep the repository in `Homebrew/Projects`, the SH-COFF compiler and SGL libraries in `Homebrew/Compiler`, and Mednafen in `Homebrew/Emulators/mednafen`. Normal builds use the checked-in art and audio. The optional packing and composition scripts are under `tools`. The SGL work-area configuration originates in the local Blank SGL sample.
 
 The portable simulation checks in `tests/match.c` link directly with `battle.c`. They exercise recruitment, income, both defense tiers, attacker bounties, HQ destruction and deterministic mid-wave continuation, then compare 180 seeded equal-budget skirmishes.
+
+## Run a development goal
+Open `team.cmd`, type **`/goal`**, press Enter, and enter your objective. GPT-6.2 Astra directs the game, delegates to the project team and verifies playable milestones until the goal is met or it needs a specific human decision or hardware check. To start directly from a shell, use `team.cmd --goal "your objective"`.

@@ -4,6 +4,8 @@
 
 ## Start here
 
+For development, open `team.cmd` and enter `/goal`. The terminal's objective box and project roster were checked; in a read-only setup goal Astra dispatched `saturn-worker` to Luna, verified its disc-track count against `build/game.cue`, and completed the goal. No game or hardware acceptance changed. [AGENTS.md](AGENTS.md) is the current director contract; dated routing notes are historical.
+
 Keep project code in `F:\Sega Saturn\Homebrew\Projects\Desert Strike Saturn` and shared tools under `F:\Sega Saturn\Homebrew`. From the repo root, run `play.cmd` to rebuild and launch Mednafen. For a build alone, run `build.cmd`. Open **build/game.cue** and keep the ISO and six numbered WAVs alongside it. The CUE supplies the audio track layout. The [README](README.md) covers controls, unit abilities and upgrade prices.
 
 **Current design direction.** The user approved the single wide isometric battlefield and asked for stronger silhouettes, animation, a classic RTS toolbar and CD audio. The current build uses individual illustrated sprites and recorded stereo tracks. Older commits and local test discs contain the earlier stacked-sprite prototype. The level selector currently offers three standalone theaters, each with a fixed defender and a freely chosen player faction.
