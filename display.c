@@ -90,7 +90,16 @@ extern void sectorBackdrop(void);
 const Uint16 accent[] = {RGB(30, 18, 7), RGB(13, 26, 30), RGB(16, 27, 10)};
 int camera;
 static int currentArt = -1;
-static int revealArt;
+static int revealArt, revealHud;
+void hideHudForRebuild(void) {
+    if (!revealArt && !revealHud) {
+        /* NBG0 has one bitmap, not two. Latch it off before the SH-2
+           clears it; NBG1 scenery and VDP1 sprites remain visible. */
+        slPriorityNbg0(0);
+        slSynch();
+    }
+    revealHud=1;
+}
 void art(int id) {
     slScrPosNbg1(0, 0);
     if (id == currentArt)
@@ -125,6 +134,10 @@ void backdropMotion(unsigned frame,int inField) {
     atmosphere(currentArt,frame,camera,inField);
 }
 void present(void) {
+    if (revealHud) {
+        slPriorityNbg0(7);
+        revealHud=0;
+    }
     slSynch();
     if (revealArt) {
         revealArt = 0;

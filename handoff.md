@@ -1,6 +1,6 @@
 # Desert Strike Saturn — The Signal Run: Black Iris
 
-Run `play.cmd`, or extract **`build/Desert-Strike-Black-Iris-Foundry.zip`** and open **`game.cue`** with its ISO and seven WAVs alongside it. Start → choose fleet → Start opens the chart. Up/Down selects a fully unlocked skirmish. **Z** at the registry replays the fleet's launch and, after campaign victory, the extraction.
+Run `play.cmd`, or extract **`build/Desert-Strike-Black-Iris-Letterpress.zip`** and open **`game.cue`** with its ISO and seven WAVs alongside it. Start → choose fleet → Start opens the chart. Up/Down selects a fully unlocked skirmish. **Z** at the registry replays the fleet's launch and, after campaign victory, the extraction.
 
 ## Playable state
 
@@ -10,7 +10,14 @@ Run `play.cmd`, or extract **`build/Desert-Strike-Black-Iris-Foundry.zip`** and 
 - Launch and extraction are real-time VDP1 sequences against four VDP2 orbital skies. Three animated shore landmarks, support effects, pulse telemetry, directional Meridian banks and held cells are retained. Original oscillator score *Event Horizon* is CD track 08. No new combat or save fields in this pressing.
 - Battle v3 appends tech and seal counters. The 3,208-byte v2 body is an enforced prefix; valid previous battles get zeroed extension fields. Pilot v2 migrates the old anchorage and preserves clears, kits and manual guidance. Two independent checksummed journals; a corrupt new record does not invalidate an older generation. Prototype v1 battles are still rejected.
 
-## Field Foundry pressing
+## Letterpress pressing
+
+- Mast titles, station badges, action rails, carrier phases and the result prompt center their visible ink vertically and horizontally. Dialogue and numeric columns retain their reading edges. Command orders now explain the focused action; Base Works labels hull and bounty separately. Live ALLY/FOE swatches match the battlefield marks and no longer look like buttons. No input, combat or journal changes.
+- `tools/scenarios/letterpress.json` drove the extracted disc from a fresh pilot through all three registries, a Court skirmish, a checkpoint save and Meridian's opening campaign victory. `tools/letterpress_proof.py build/qa/emulator/20261124-204322-591` matched all **105 complete captions across 24 screenshots**, with opposing margins at most one native pixel apart. The chart badge's horizontal margins went from 31/5 to **18/18**. Contact sheet and measurements: `build/qa/letterpress-ui.png`, `build/qa/letterpress-ink.json`.
+- An earlier capture caught Base Works and Pause visibly painting in. NBG0 is now hidden while its single buffer is rebuilt, with paired stores for flat spans. On the final lossless movie, field frame 1305 → complete Works frame 1316, and field frame 1627 → complete Pause frame 1641. Scenery stayed visible; neither transition exposed a partially painted menu. Not a console timing claim.
+- `tests/typography.c` passed on MSVC; `dev.cmd build` passed with `__bend=0x060BCF94`, **12,396 bytes** below `WORK_AREA`, 18 packed assets and 17 non-overlapping VDP1 ranges. Nine CRC-checked archive members including all seven audio tracks. SHA-256 `7b448dcfc7b1d1556e2ec9f1fc73e06149f2ff131ac1759dadf53ea12d8275f2`. Physical Saturn and CRT readability remain open.
+
+## Field Foundry pressing (previous)
 
 - Nine modeled sentries, batteries and command cores, two working poses and an independently sculpted wreck per building. Three four-pose uplinks carry neutral/ally/foe lenses. Six shore props and three articulated landmarks were rebuilt. All fifteen chassis and their armory studies use revised hard-surface contacts or softer organic shading. Combat, save layouts and controls are unchanged.
 - The initial 40v40 capture queued 80 chassis but displayed just 12.39% of their predicted pixels. Common per-chassis crops now retain every opaque nibble across eight poses, including flipped sprites, while reducing the primary VDP1 bank from 115,680 to 68,512 bytes. Contact shadows use tightly bounded masks rather than scanning full rectangles. Release mirror `build/qa/emulator/20261124-202508-851/formation-raster.json`: 80 on-screen chassis commands; 10,385 of 10,454 predicted visible pixels reached the sampled frame (99.34%). This compares the command list with a lossless movie, not console timing.

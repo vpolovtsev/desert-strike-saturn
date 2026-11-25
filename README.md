@@ -4,7 +4,7 @@
 
 ## Play
 
-Run `play.cmd` from the repository on Windows, or extract `build/Desert-Strike-Black-Iris-Foundry.zip` and open **`game.cue`** in a Saturn emulator. Keep the ISO and **seven** numbered WAVs alongside it. Opening the ISO alone omits the soundtrack.
+Run `play.cmd` from the repository on Windows, or extract `build/Desert-Strike-Black-Iris-Letterpress.zip` and open **`game.cue`** in a Saturn emulator. Keep the ISO and **seven** numbered WAVs alongside it. Opening the ISO alone omits the soundtrack.
 
 Press **Start** at the title. **Left/Right** selects a fleet, **Up/Down** switches Campaign / Free Skirmish, **X** toggles that faction's guidance, and **C** restores the last battle checkpoint. In skirmish, shoulders choose the theater; every chassis and kit is available. In campaign, **Start** opens the navigation chart.
 
@@ -44,7 +44,7 @@ The amber transponder in each zone is neutral at the start of every wave. Hold i
 | Start | Deploy, or pause a wave in progress |
 | Y | Open the command menu, including save and load |
 
-The portrait identifies the selected unit. The radar shows both armies, the two command cores and the current camera view. The camera follows the engagement automatically until you take control with a shoulder button. Each new wave re-enables tracking.
+The portrait identifies the selected unit. During a wave, the command strip separates the **pan/pause controls** from the **ALLY/FOE** color key; its swatches match the marks under the units. The radar shows both armies, the two command cores and the camera view. Shoulder input takes over from automatic tracking until the next wave.
 
 Each side opens with a 16-requisition budget and two pre-purchased formations. The timed breach contract adds a 12-requisition offensive reserve. A formation returns every wave. Clearing a wave pays 6 requisition plus 2 per **Requisition Relay** level. The relay costs 6, 9 and 12 to upgrade.
 
@@ -66,7 +66,7 @@ Copper Mesa has a graded track and exposed sediment; the Gilded Vault has basalt
 
 Sentries, batteries and command cores have two working poses and a separate wreck. Meridian emplacements carry rotating optics and paired coil rails; Court defenses suspend lenses inside open gilt arches; Choir batteries grow twin chimneys under a ribbed hive. A disabled defense stays on the field as broken hardware or shell. The midfield uplink changes its lens and corner lights from amber to friendly teal or hostile red. Ground shadows darken the actual terrain without covering team marks.
 
-The interface follows the commanded fleet, not the theater. Survey brass, Court gilt and Choir shellwork frame the same controls. Original proportional mixed-case text, separate display capitals and right-aligned tabular figures replace the fixed character grid.
+The interface follows the commanded fleet, not the theater. Survey brass, Court gilt and Choir shellwork frame the same controls. Headings and button captions center on the lit pixels of each word, not its nominal character cells. Dialogue keeps a common left edge; prices and ranks line up on the right. Moving brackets mark the selected order or Base Works row.
 
 Art recipes live under `tools/`. Run `wing_art.py` then `model_studio.py` for the chassis, specialist palettes, field crop table and armory views. `field_forts.py`, `field_fittings.py`, `biome_props.py` and `landmarks.py` generate structures, uplinks, contact masks and shore scenery. These recipes write native previews and candidate banks under `build/candidates/`; promote the corresponding banks together after inspection. The cover illustration uses locally run [Z-Image-Turbo](https://huggingface.co/Tongyi-MAI/Z-Image-Turbo) (Apache-2.0 model). Normal builds use checked-in media and require no models or network.
 

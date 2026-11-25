@@ -9,6 +9,7 @@ static Panel drawn[16];
 static int panels, portraitKey = -1, theme;
 static volatile Uint16 *const hud = (volatile Uint16 *)VDP2_VRAM_B0;
 static int radarFresh, cardPose = -1, sealX = -1, sealY = -1;
+static int fieldKeysDrawn, focusX, focusY, focusW, focusH;
 
 typedef struct { Uint16 paper, edge, trim, ink, muted, alert; } CockpitPalette;
 static const CockpitPalette palettes[3] = {
@@ -58,19 +59,28 @@ void cockpitSeal(int x, int y) {
         if (mark) pixel(x + i, y + j, ink);
     }
 }
+/* VDP2 memory accepts aligned longword writes. Deal with the end pixels
+   separately so even an odd-width coat never touches the neighboring field. */
+static void span(int y,int x,int end,Uint16 color) {
+    if (x>=end) return;
+    volatile Uint16 *p=hud+y*512+x;
+    if (x&1) { *p++=color; x++; }
+    Uint32 pair=((Uint32)color<<16)|color;
+    volatile Uint32 *q=(volatile Uint32 *)p;
+    for (;x+1<end;x+=2) *q++=pair;
+    if (x<end) *(volatile Uint16 *)q=color;
+}
 static void solid(int x, int y, int w, int h, Uint16 color) {
     int x0 = x < 0 ? 0 : x, y0 = y < 0 ? 0 : y;
     int x1 = x + w > 320 ? 320 : x + w;
     int y1 = y + h > 224 ? 224 : y + h;
-    for (int j = y0; j < y1; j++)
-        for (int i = x0; i < x1; i++)
-            hud[j * 512 + i] = color;
+    for (int j=y0;j<y1;j++) span(j,x0,x1,color);
 }
 
 /* Detail is confined to the mast and the empty right side of the large
    command paper. These regions are also used by install's span fast path. */
 static int detailed(const Panel *p, int dx, int dy) {
-    if (p->cap) return 1;
+    if (p->cap) return 0;
     if (p->x == 7 && p->y == 4 && p->w == 306 && p->h == 28)
         return (dx >= 4 && dx <= 30) || dx >= 207;
     if (p->x == 16 && p->y == 39 && p->w == 288 && p->h == 178)
@@ -80,13 +90,6 @@ static int detailed(const Panel *p, int dx, int dy) {
 
 static Uint16 detail(const Panel *p, int dx, int dy) {
     const CockpitPalette *c = &palettes[theme];
-    if (p->cap) {
-        if (dy == 2) return c->trim;
-        if (dy >= p->h - 3) return theme == 0 ? RGB(1, 4, 5) :
-                                      theme == 1 ? RGB(2, 2, 6) : RGB(4, 2, 5);
-        if (dx < 4 || dx >= p->w - 4) return c->edge;
-        return c->paper;
-    }
     if (p->y == 4) {
         /* The seal sits in a raised plaque, clear of its 17-pixel glyph. */
         if (dx >= 4 && dx <= 30 && dy >= 2 && dy <= 25) {
@@ -161,6 +164,11 @@ static Uint16 surface(const Panel *p, int x, int y) {
     const CockpitPalette *c = &palettes[theme];
     int dx = x - p->x, dy = y - p->y;
     if (dx < 0 || dy < 0 || dx >= p->w || dy >= p->h) return 0;
+    if (p->cap >= 2) {
+        if (dx >= 7 && dx < 12 && dy >= 5 && dy < 11)
+            return p->cap == 2 ? RGB(7, 28, 23) : RGB(31, 9, 8);
+        return c->paper;
+    }
     int rx = p->w - 1 - dx, by = p->h - 1 - dy;
     int side = dx < rx ? dx : rx, end = dy < by ? dy : by;
     if (theme == 0) {
@@ -220,8 +228,8 @@ static void install(Panel p) {
     int x0 = p.x < 0 ? 0 : p.x, y0 = p.y < 0 ? 0 : p.y;
     int x1 = p.x + p.w > 320 ? 320 : p.x + p.w;
     int y1 = p.y + p.h > 224 ? 224 : p.y + p.h;
-    int hasDetail = p.cap || (p.x == 7 && p.y == 4 && p.w == 306 && p.h == 28) ||
-                    (p.x == 16 && p.y == 39 && p.w == 288 && p.h == 178);
+    int mast=p.x==7 && p.y==4 && p.w==306 && p.h==28;
+    int command=p.x==16 && p.y==39 && p.w==288 && p.h==178;
     for (int y = y0; y < y1; y++) {
         int inner = y >= p.y + 5 && y < p.y + p.h - 5 && p.w > 10;
         int left = inner && p.x + 5 < x1 ? p.x + 5 : x1;
@@ -233,9 +241,18 @@ static void install(Panel p) {
             if (c) hud[y * 512 + x] = c;
         }
         if (inner) {
-            for (int x = left; x < right; x++)
-                hud[y * 512 + x] = hasDetail && detailed(&p, x - p.x, y - p.y)
-                    ? surface(&p, x, y) : palettes[theme].paper;
+            if (mast) {
+                for (int x=left;x<right;x++)
+                    hud[y*512+x]=detailed(&p,x-p.x,y-p.y)?detail(&p,x-p.x,y-p.y):palettes[theme].paper;
+            } else if (command && y>=p.y+53 && y<p.y+111) {
+                span(y,left,p.x+210,palettes[theme].paper);
+                for (int dx=210;dx<272;dx++) hud[y*512+p.x+dx]=detail(&p,dx,y-p.y);
+                span(y,p.x+272,right,palettes[theme].paper);
+            } else {
+                span(y,left,right,palettes[theme].paper);
+                if (p.cap>=2 && y>=p.y+5 && y<p.y+11)
+                    span(y,p.x+7,p.x+12,p.cap==2?RGB(7,28,23):RGB(31,9,8));
+            }
             for (int x = right; x < x1; x++) {
                 Uint16 c = surface(&p, x, y);
                 if (c) hud[y * 512 + x] = c;
@@ -245,14 +262,16 @@ static void install(Panel p) {
 }
 
 void clearText(void) {
+    hideHudForRebuild();
     radarFresh = 1;
     panels = 0;
     portraitKey = -1;
     cardPose = -1;
     sealX = sealY = -1;
+    fieldKeysDrawn = 0;
+    focusW = 0;
     uiTypeReset();
     slBitMapNbg0(COL_TYPE_32768, BM_512x256, (void *)VDP2_VRAM_B0);
-    slPriorityNbg0(7);
     solid(0, 0, 320, 224, 0);
 }
 
@@ -365,17 +384,48 @@ void radar(void) {
     }
     radarFresh=0;
 }
+void cockpitKey(int x, int y, int w, int h, const char *text) {
+    int i;
+    for (i=0;i<panels;i++)
+        if (drawn[i].cap==1 && drawn[i].x==x && drawn[i].y==y &&
+            drawn[i].w==w && drawn[i].h==h) break;
+    if (i==panels) install((Panel){x,y,w,h,1});
+    uiCaption(x + 4, y + 2, w - 8, h - 4, UI_VALUE, text);
+}
+
+/* Only the two five-pixel end reservations belong to the focus indicator. */
+static void focusPaint(int x, int y, int w, int h, int restore) {
+    for (int j = 0; j < h; j++)
+        for (int i = 0; i < 5; i++) {
+            if (i != 0 && j != 0 && j != h - 1) continue;
+            int left = x + i, right = x + w - 1 - i;
+            pixel(left, y + j, restore ? uiPaper(left, y + j) : palettes[theme].trim);
+            pixel(right, y + j, restore ? uiPaper(right, y + j) : palettes[theme].trim);
+        }
+}
+
+void cockpitFocus(int x, int y, int w, int h) {
+    if (focusW == w && focusX == x && focusY == y && focusH == h) return;
+    if (focusW) focusPaint(focusX, focusY, focusW, focusH, 1);
+    if (w < 10 || h < 2) { focusW = 0; return; }
+    focusX = x; focusY = y; focusW = w; focusH = h;
+    focusPaint(x, y, w, h, 0);
+}
+
 void commandKeys(int engaged) {
-    static const char *labels[2][4] = {{"A BUY", "B TYPE", "X WORKS", "START GO"},
-                                       {"L / R PAN", "Y PAUSE", "ALLY GRN", "FOE RED"}};
+    static const char *const labels[2][4] = {{"A BUY", "B TYPE", "X WORKS", "START GO"},
+                                             {"L / R PAN", "Y PAUSE", "ALLY", "FOE"}};
+    /* Entering deployment, starting a wave and settling one all clear NBG0.
+       These fittings and their text never change within a field phase. */
+    if (fieldKeysDrawn) return;
+    fieldKeysDrawn = 1;
+    int state = engaged != 0;
     for (int i = 0; i < 4; i++) {
         int x = 8 + i * 76;
-        int known = 0;
-        for (int j = 0; j < panels; j++)
-            if (drawn[j].cap && drawn[j].x == x)
-                known = 1;
-        if (!known)
-            install((Panel){x, 206, 74, 16, 1});
-        uiText(x + 3, 209, 68, UI_HINT, UI_CENTER, labels[engaged != 0][i]);
+        if (!state || i < 2) cockpitKey(x, 206, 74, 16, labels[state][i]);
+        else {
+            install((Panel){x, 206, 74, 16, i});
+            uiCaption(x + 16, 208, 54, 12, UI_VALUE, labels[state][i]);
+        }
     }
 }

@@ -3,6 +3,7 @@
 #include <sgl.h>
 #include "battle.h"
 extern int camera;
+void hideHudForRebuild(void);
 void art(int id);
 void backdropMotion(unsigned frame,int inField);
 void present(void);

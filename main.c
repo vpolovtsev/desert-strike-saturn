@@ -330,8 +330,17 @@ static const char *const callsign[]={"M-01 / SURVEY","A-02 / VOTIVE","C-03 / CAN
 static void mast(const char *name,const char *station) {
     box(7,4,306,28);
     cockpitSeal(16,9);
-    left(42,13,172,UI_TITLE,name);
-    right(219,14,83,UI_LABEL,station);
+    /* The seal ends at 37; the framed station occupies 214..306. */
+    uiCaption(38,4,176,28,UI_TITLE,name);
+    uiCaption(218,7,85,22,UI_LABEL,station);
+}
+/* One rail fits inside both the wide story panels and the narrower pause
+   console. A four-pixel gutter separates the independent control targets. */
+static void actions(int y,const char *a,const char *b,const char *c) {
+    int w=c?88:134;
+    cockpitKey(24,y,w,17,a);
+    cockpitKey(28+w,y,w,17,b);
+    if (c) cockpitKey(208,y,w,17,c);
 }
 static void hud(void) {
     int live=game.fighting;
@@ -374,10 +383,10 @@ static void registry(void) {
     left(18,149,190,UI_TITLE,skirmish?"Free skirmish":campaignName[race]);
     right(212,150,90,UI_LABEL,skirmish?"LOCAL EXERCISE":"CAMPAIGN");
     left(18,164,180,UI_BODY,skirmish?locales[locale]:fleetName[race]);
-    right(200,164,102,UI_VALUE,guidance(race)?"Guidance on":"Guidance off");
-    left(18,179,282,UI_HINT,*message?message:"Left/right: fleet     Up/down: campaign or skirmish");
-    left(18,192,282,UI_BODY,skirmish?"Start deploy     L/R theater     Z flight theatre":"Start chart     Z flight theatre");
-    left(18,205,282,UI_HINT,"X toggle guidance     C restore checkpoint");
+    right(200,164,102,UI_VALUE,guidance(race)?"X guidance: on":"X guidance: off");
+    left(18,181,284,UI_HINT,*message?message:skirmish?
+         "Left/right fleet   Up/down mode   L/R theater":"Left/right fleet   Up/down mode");
+    actions(198,skirmish?"Start / Deploy":"Start / Chart","Z / Theatre","C / Restore");
 }
 static void navigation(void) {
     int flying=screen==FLIGHT;
@@ -389,7 +398,8 @@ static void navigation(void) {
         sideContract(node)?"Contract":"Story");
     left(18,172,281,UI_BODY,flying?fleetName[race]:objective[node]);
     left(18,185,281,UI_LABEL,*message?message:flying?"Engines lit / vector confirmed":reward[node]);
-    left(18,203,281,UI_HINT,flying?"Start to skip approach":"D-pad scan     A plot course     B fleet registry");
+    if (flying) cockpitKey(93,198,134,17,"Start / Skip approach");
+    else actions(198,"D-pad / Scan","A / Plot course","B / Registry");
 }
 static void transmission(void) {
     int t=theaterFor(race,node);
@@ -405,7 +415,7 @@ static void transmission(void) {
             "Hold the midfield relay alone for 2 requisition."};
         for (int i=0;i<6;i++) left(24,54+i*17,272,UI_BODY,guide[i]);
         left(24,163,272,UI_LABEL,terrainNote[t]);
-        left(24,195,272,UI_HINT,"C briefing     A deploy     X mute instruction");
+        actions(194,"C / Briefing","A / Deploy","X / Mute");
     } else {
         box(7,93,306,127);
         left(18,102,120,UI_LABEL,"OPERATION");
@@ -416,7 +426,7 @@ static void transmission(void) {
         left(18,159,282,UI_BODY,dispatches[race][node].dispatch);
         left(18,171,282,UI_BODY,guidance(race)?dispatches[race][node].reply:"");
         left(18,188,282,UI_HINT,*message?message:guidance(race)?"X mute guidance     C field manual":"X enable guidance");
-        left(18,204,282,UI_VALUE,"A deploy     B return to orbit");
+        actions(198,"A / Deploy","B / Return to orbit",0);
     }
 }
 static void armory(void) {
@@ -438,7 +448,7 @@ static void armory(void) {
     left(18,161,284,UI_VALUE,*message?message:"Refit costs 2 plus any increase in chassis price.");
     left(18,176,284,UI_LABEL,(game.kits&(1<<kind))?"Up/down: standard or specialist":
          kind>=3?"Kit locked: clear the gauntlet contract":kind==2?"Kit locked: clear the second contract":"Kit locked: clear the first contract");
-    left(18,191,284,UI_BODY,"X refit cell     A equip     B return");
+    actions(186,"X / Refit cell","A / Equip","B / Return");
     left(18,205,130,UI_HINT,"Left/right browse"); right(150,205,152,UI_HINT,views[armoryView]);
 }
 static void commands(void) {
@@ -447,27 +457,36 @@ static void commands(void) {
     box(16,39,288,178);
     static const char *const items[]={"Outer sentry","Inner battery","Requisition relay","Hull mesh","Fire control"};
     static const char *const orders[]={"Resume operation","Save checkpoint","Load checkpoint","Return to orbit"};
-    left(42,47,125,UI_LABEL,works?"SYSTEM":"FLIGHT COMMAND");
-    if (works) { right(179,47,40,UI_LABEL,"RANK");right(236,47,54,UI_LABEL,"PRICE"); }
-    for (int i=0;i<(works?5:4);i++) {
-        int y=64+17*i;
-        left(27,y,9,UI_VALUE,choice==i?">":"");
-        left(42,y,133,i==choice?UI_VALUE:UI_BODY,works?items[i]:orders[i]);
-        if (works) {
+    static const char *const orderNote[]={
+        "Continue with your current formation.","Record this formation and its wave.",
+        "Restore the last saved battle.","Leave the operation. Unsaved orders are lost."};
+    if (works) {
+        left(42,47,125,UI_LABEL,"SYSTEM");
+        right(179,47,40,UI_LABEL,"RANK"); right(236,47,54,UI_LABEL,"PRICE");
+        for (int i=0;i<5;i++) {
+            int y=64+17*i;
+            left(42,y,133,i==choice?UI_VALUE:UI_BODY,items[i]);
             int rank=i<2?game.fort[0][i].level:i==2?game.income[0]:game.tech[0][i-3];
             uiNumber(183,y,36,rank,UI_VALUE);
             if (rank<(i<3?3:2)) uiNumber(246,y,44,price(0,i),UI_VALUE);
             else right(246,y,44,UI_LABEL,"MAX");
         }
+        cockpitFocus(24,61+17*choice,272,14);
+        left(28,155,40,UI_LABEL,"FUNDS"); uiNumber(69,155,24,game.credits[0],UI_VALUE);
+        left(108,155,79,UI_LABEL,choice<2?"HULL":choice==2?"WAVE INCOME":choice==3?"HULL / RANK":"TICKS / RANK");
+        if (choice<=2) uiNumber(189,155,28,choice<2?game.fort[0][choice].hp:6+2*game.income[0],UI_VALUE);
+        else right(189,155,28,UI_VALUE,choice==3?"+2":"-2");
+        left(231,155,41,UI_LABEL,choice<2?"BOUNTY":"");
+        if (choice<2) uiNumber(272,155,18,2*(choice+1)+2*game.fort[0][choice].level,UI_VALUE);
+        else right(272,155,18,UI_VALUE,"");
+    } else {
+        uiCaption(24,43,272,15,UI_LABEL,"FLIGHT COMMAND");
+        for (int i=0;i<4;i++) cockpitKey(78,61+18*i,164,16,orders[i]);
+        cockpitFocus(70,62+18*choice,180,14);
+        uiCaption(24,142,272,18,UI_BODY,orderNote[choice]);
     }
-    if (works) {
-        left(28,155,45,UI_LABEL,"FUNDS"); uiNumber(73,155,27,game.credits[0],UI_VALUE);
-        left(113,155,93,UI_HINT,choice<2?"Hull / bounty":choice==2?"Income per wave":choice==3?"+2 hull per rank":"-2 ticks per rank");
-        if (choice<2) { uiNumber(212,155,24,game.fort[0][choice].hp,UI_VALUE); uiNumber(258,155,32,2*(choice+1)+2*game.fort[0][choice].level,UI_VALUE); }
-        else { right(212,155,24,UI_VALUE,""); if (choice==2) uiNumber(258,155,32,6+2*game.income[0],UI_VALUE); else right(258,155,32,UI_VALUE,""); }
-    }
-    left(28,178,262,UI_BODY,message);
-    left(28,201,262,UI_HINT,works?"A upgrade     B return to deployment":"A select     B resume");
+    uiCaption(24,171,272,18,UI_BODY,message);
+    actions(194,works?"A / Upgrade":"A / Select",works?"B / Deployment":"B / Resume",0);
 }
 static void flightDeck(void) {
     static const char *const carrierName[]={"Wayline Seven","Corona of Hours","Mother-of-Echoes"};
@@ -480,8 +499,9 @@ static void flightDeck(void) {
     int beat=travel<SORTIE_RELEASE?0:travel<SORTIE_CLEAR?1:2;
     cinematic(race,reel,(unsigned)travel);
     box(0,0,320,23);box(0,187,320,37);
-    left(12,7,209,UI_TITLE,reel?"Black Iris extraction":carrierName[race]);
-    right(222,8,85,UI_LABEL,reel?"RECOVERY":heading[race][beat]);
+    box(210,3,104,17);
+    uiCaption(5,0,200,23,UI_TITLE,reel?"Black Iris extraction":carrierName[race]);
+    uiCaption(214,3,96,17,UI_LABEL,reel?"RECOVERY":heading[race][beat]);
     left(12,194,192,UI_VALUE,fleetName[race]);right(219,194,88,UI_HINT,"Start to skip");
     left(12,209,295,UI_BODY,reel?(travel<65?"Iris fracture / Hold your heading":
          "Clear of debris / Signal restored"):call[race][beat]);
@@ -491,7 +511,7 @@ static void draw(void) {
     switch (screen) {
     case TITLE:
         box(53,194,214,26);
-        uiText(63,203,194,UI_TITLE,UI_CENTER,"Black Iris / Press Start");break;
+        uiCaption(57,194,206,26,UI_TITLE,"Black Iris / Press Start");break;
     case FLEET: registry();break;
     case CHART: case FLIGHT: navigation();break;
     case BRIEF: transmission();break;
@@ -501,13 +521,13 @@ static void draw(void) {
     case RESULT: {
         arena(column,row,0,frame);effectsDraw();int win=outcome()==1;
         box(14,54,292,121);cockpitSeal(25,62);
-        left(52,66,242,UI_TITLE,win?"Operation complete":outcome()==2?"Mutual destruction":"Operation lost");
+        uiCaption(47,60,249,21,UI_TITLE,win?"Operation complete":outcome()==2?"Mutual destruction":"Operation lost");
         left(26,85,268,UI_LABEL,skirmish?locales[locale]:dispatches[race][node].call);
         left(26,99,268,UI_BODY,win&&!skirmish?dispatches[race][node].debrief:outcome()==2?"Neither side controls the field.":
              win?"Enemy command core destroyed.":"Regroup and revise your formation.");
         left(26,114,268,UI_VALUE,win&&!skirmish?reward[node]:"");
         left(26,133,268,UI_LABEL,message);
-        left(26,156,268,UI_HINT,dirtyLog?"A retry save     Start return":"Start to return to orbit");break;
+        cockpitKey(46,149,228,19,dirtyLog?"A / Retry save    Start / Return":"Start / Return to orbit");break;
     }
     case WORKS: case COMMAND: commands();break;
     }

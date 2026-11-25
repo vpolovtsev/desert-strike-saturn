@@ -3,14 +3,15 @@
 #include "typography.h"
 #include "typeface.h"
 
-/* All screens submit persistent strings (dispatch table, unit catalog, or
-   literals). Numerals carry their value separately; never cache stack text.
-   Fields are keyed by origin so changing alignment or length removes old ink. */
+/* Text keys are persistent; numeric fields retain the value, not stack text.
+   A field is identified by its rectangle origin, not the position of its ink. */
 typedef struct {
     const char *text;
-    short x,width,left,right;
-    unsigned char y,face,align,used;
     int value;
+    short x,y,width,height;
+    short start,top,count;
+    short clipLeft,clipTop,clipRight,clipBottom;
+    unsigned char dots,face,align,caption,used;
 } Field;
 static Field boxes[64];
 static volatile Uint16 *const inkPlane=(volatile Uint16 *)VDP2_VRAM_B0;
@@ -20,8 +21,9 @@ void uiTypeReset(void) {
 }
 static Field *boxAt(int x,int y) {
     unsigned i=((unsigned)x*17u+(unsigned)y*13u)&63u;
-    while (boxes[i].used && (boxes[i].x!=x || boxes[i].y!=y)) i=(i+1)&63u;
-    return &boxes[i];
+    for (unsigned n=0;n<64;n++,i=(i+1)&63u)
+        if (!boxes[i].used || (boxes[i].x==x && boxes[i].y==y)) return &boxes[i];
+    return 0;
 }
 static const Glyph *shape(unsigned char c,int face) {
     if (face==UI_TITLE) {
@@ -33,59 +35,104 @@ static const Glyph *shape(unsigned char c,int face) {
 static int advance(const Glyph *g,int face,unsigned char c) {
     return face==UI_VALUE && c>='0' && c<='9' ? 6 : g->w+1;
 }
-static void drawGlyph(const Glyph *g,int x,int y,Uint16 ink) {
-    for (int j=0;j<9;j++) {
-        unsigned row=g->row[j];
-        volatile Uint16 *end=inkPlane+(y+j)*512+x+g->w;
-        while (row) {
-            --end;
-            if (row&1) *end=ink;
-            row>>=1;
-        }
+static int bearingY(const Glyph *g,int face,unsigned char c) {
+    /* Seven-row fallback characters share the nine-row capitals' baseline.
+       Descenders and other taller fallback glyphs must remain inside the box. */
+    return face==UI_TITLE && !((c>='A' && c<='Z') || (c>='a' && c<='z')) &&
+           !g->row[7] && !g->row[8] ? 2 : 0;
+}
+static const char *fieldText(const Field *b,char *digits) {
+    if (b->text) return b->text;
+    char *p=digits+11; *p=0;
+    unsigned n=b->value<0?0u-(unsigned)b->value:(unsigned)b->value;
+    do { *--p=(char)('0'+n%10u); n/=10u; } while (n);
+    if (b->value<0) *--p='-';
+    return p;
+}
+typedef struct { int left,top,right,bottom; } Bounds;
+enum InkPass { MEASURE, PAINT, RESTORE };
+
+/* One glyph traversal handles measurement, drawing and exact ink restoration.
+   Coordinates in measurement mode are relative to the unpositioned run. */
+static void pixel(const Field *b,int x,int y,int mode,Uint16 ink,Bounds *bounds) {
+    if (mode==MEASURE) {
+        if (x<bounds->left) bounds->left=x;
+        if (x>=bounds->right) bounds->right=x+1;
+        if (y<bounds->top) bounds->top=y;
+        if (y>=bounds->bottom) bounds->bottom=y+1;
+    } else {
+        x+=b->start; y+=b->top;
+        if (x>=b->clipLeft && x<b->clipRight && y>=b->clipTop && y<b->clipBottom)
+            inkPlane[y*512+x]=mode==PAINT?ink:uiPaper(x,y);
     }
 }
-static void field(int x,int y,int w,int face,int align,const char *key,int value) {
-    if (x<0 || y<0 || y+9>224 || w<=0 || x>=320) return;
-    if (w>320-x) w=320-x;
+static void run(const Field *b,const char *s,int mode,Bounds *bounds) {
+    int pen=0;
+    Uint16 ink=mode==PAINT?uiInk(b->face):0;
+    for (int i=0;i<b->count;i++) {
+        unsigned char c=s[i]; const Glyph *g=shape(c,b->face);
+        int a=advance(g,b->face,c),gy=bearingY(g,b->face,c);
+        for (int j=0;j<9;j++) {
+            unsigned row=g->row[j];
+            /* Rows are right-justified. On SH-2 a one-bit shift is native;
+               avoid a variable shift and avoid scanning empty row/padding. */
+            for (int x=pen+a-2;row;row>>=1,x--)
+                if (row&1u) pixel(b,x,j+gy,mode,ink,bounds);
+        }
+        pen+=a;
+    }
+    for (int i=0;i<b->dots;i++)
+        pixel(b,pen+2*i,b->face==UI_TITLE?8:6,mode,ink,bounds);
+}
+static int halfFloor(int n) { return n>=0?n/2:-((-n+1)/2); }
+static void field(int x,int y,int w,int h,int face,int align,int caption,const char *key,int value) {
+    /* A native field can straddle the viewport but is never larger than it. */
+    if (x < -320 || y < -224 || x>=320 || y>=224 || w<0 || w>320 || h<0 || h>224) return;
     Field *b=boxAt(x,y);
-    if (b->used && b->text==key && b->value==value && b->face==face && b->align==align && b->width==w) return;
-    if (b->used) for (int j=y;j<y+9;j++) {
-        volatile Uint16 *d=inkPlane+j*512+b->left;
-        for (int i=b->left;i<b->right;i++) *d++=uiPaper(i,j);
-    }
+    /* A full table must never turn an update into an infinite probe. */
+    if (!b) return;
+    if (b->used && b->text==key && b->value==value && b->face==face &&
+        b->align==align && b->caption==caption && b->width==w && b->height==h) return;
     char digits[12];
-    const char *s=key;
-    if (!key) {
-        char *p=digits+sizeof(digits)-1; *p=0;
-        unsigned n=value<0?0u-(unsigned)value:(unsigned)value;
-        do { *--p=(char)('0'+n%10u); n/=10u; } while (n);
-        if (value<0) *--p='-';
-        s=p;
-    }
-    int width=0,count=0,trail=0;
+    if (b->used) run(b,fieldText(b,digits),RESTORE,0);
+
+    b->text=key; b->value=value; b->x=(short)x; b->y=(short)y;
+    b->width=(short)w; b->height=(short)h;
+    b->face=(unsigned char)face; b->align=(unsigned char)align; b->caption=(unsigned char)caption; b->used=1;
+    b->count=0; b->dots=0;
+    if (!w || !h || x+w<=0 || y+h<=0) return;
+    b->clipLeft=(short)(x<0?0:x); b->clipTop=(short)(y<0?0:y);
+    b->clipRight=(short)(x+w>320?320:x+w);
+    b->clipBottom=(short)(y+h>224?224:y+h);
+
+    const char *s=fieldText(b,digits);
+    int width=0,count=0,dots=0;
     while (s[count]) {
-        unsigned char c=s[count];int a=advance(shape(c,face),face,c);
+        unsigned char c=s[count]; int a=advance(shape(c,face),face,c);
         if (width+a-1>w) {
-            while (count && width+5>w) { c=s[--count];width-=advance(shape(c,face),face,c); }
-            trail=(width+5<=w);break;
+            int dotWidth=w>=5?5:w>=3?3:1;
+            while (count && width+dotWidth>w) {
+                c=s[--count]; width-=advance(shape(c,face),face,c);
+            }
+            dots=(dotWidth+1)/2;
+            break;
         }
         width+=a; count++;
     }
-    width=trail?width+5:width?width-1:0;
-    int start=x+(align==UI_RIGHT?w-width:align==UI_CENTER?(w-width)/2:0),pen=start;
-    Uint16 ink=uiInk(face);
-    for (int i=0;i<count;i++) {
-        unsigned char c=s[i]; const Glyph *g=shape(c,face);
-        int a=advance(g,face,c);
-        drawGlyph(g,pen+(a-g->w-1),y,ink);
-        pen+=a;
+    int runWidth=dots?width+2*dots-1:width?width-1:0;
+    b->count=(short)count; b->dots=(unsigned char)dots;
+    b->start=(short)(x+(align==UI_RIGHT?w-runWidth:0));
+    b->top=(short)y;
+    if (caption) {
+        Bounds bounds={32767,32767,-32767,-32767};
+        run(b,s,MEASURE,&bounds);
+        if (bounds.right>bounds.left) {
+            b->start=(short)(x+halfFloor(w-(bounds.right-bounds.left))-bounds.left);
+            b->top=(short)(y+halfFloor(h-(bounds.bottom-bounds.top))-bounds.top);
+        }
     }
-    if (trail) {
-        volatile Uint16 *dots=inkPlane+(y+6)*512+pen;
-        dots[0]=dots[2]=dots[4]=ink;
-    }
-    b->text=key; b->value=value; b->x=x; b->y=y; b->width=w; b->face=face; b->align=align;
-    b->left=start; b->right=start+width; b->used=1;
+    run(b,s,PAINT,0);
 }
-void uiText(int x,int y,int w,int face,int align,const char *s) { field(x,y,w,face,align,s,0); }
-void uiNumber(int x,int y,int w,int value,int face) { field(x,y,w,face,UI_RIGHT,0,value); }
+void uiText(int x,int y,int w,int face,int align,const char *s) { field(x,y,w,9,face,align,0,s,0); }
+void uiCaption(int x,int y,int w,int h,int face,const char *s) { field(x,y,w,h,face,UI_LEFT,1,s,0); }
+void uiNumber(int x,int y,int w,int value,int face) { field(x,y,w,9,face,UI_RIGHT,0,0,value); }
