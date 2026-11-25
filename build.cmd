@@ -5,6 +5,7 @@ set "KIT=..\..\Compiler"
 set "PATH=%CD%\%KIT%\SH_COFF\sh-coff\bin;%PATH%"
 set "LIB=%KIT%\SGL_302j\LIB_COFF"
 if not exist build\disc mkdir build\disc
+python tools\field_bank.py || goto failed
 rem Strip the legacy DOS EOF byte before GCC reads the SDK headers.
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\kit_headers.ps1 || goto failed
 for %%F in (workarea battle campaign sector atmosphere phase_field display console typography effects save music main) do (

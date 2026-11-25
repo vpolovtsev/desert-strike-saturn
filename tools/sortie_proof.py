@@ -65,19 +65,25 @@ def require_match(path, frame, clut):
     return result, actual
 
 
-def word_span(blob, pos, size):
-    raw=bytearray()
-    while len(raw)<size:
-        if pos+2>len(blob): raise ValueError("truncated word-run tag")
-        tag=struct.unpack_from(">H",blob,pos)[0];pos+=2
-        n=(tag&32767)*2
-        if not n or len(raw)+n>size: raise ValueError("invalid word-run size")
-        if tag&32768:
-            raw.extend(bytes(n))
-        else:
-            if pos+n>len(blob): raise ValueError("truncated literal words")
-            raw.extend(blob[pos:pos+n]);pos+=n
-    return bytes(raw),pos
+def field_bank(blob,count):
+    offsets=struct.unpack_from(f'>{count}I',blob)
+    if offsets[0]!=count*4: raise ValueError('invalid bearing table')
+    groups=[]
+    for start,stop in zip(offsets,(*offsets[1:],len(blob))):
+        record=blob[start:stop]
+        clut=np.frombuffer(record,dtype='>u2',count=16)
+        tags=struct.unpack_from('>10H',record,32)
+        pos=[t&32767 for t in tags]+[len(record)]
+        if pos[0]!=52 or tags[0]&32768: raise ValueError('invalid anchor cel')
+        frames=[]
+        for i,(a,b) in enumerate(zip(pos,pos[1:])):
+            if not a<b or (a|b|start)&1: raise ValueError('invalid cel span')
+            frame=cel_codec.decode(record[a:b],960,word_padded=True)
+            if i==0: idle=frame
+            if tags[i]&32768: frame=bytes(x^y for x,y in zip(frame,idle))
+            frames.append(unpack4(frame,48,40))
+        groups.append((clut,frames))
+    return groups
 
 
 def main(run):
@@ -133,34 +139,13 @@ def main(run):
         path=run / f"r0-k3-{suffix}.png"
         extra[suffix],_=require_match(path,views[3*4+view],palettes[3][0])
 
-    poses_for_live = []
-    field_counts = []
-    spans = []
-    for idx, start in enumerate(wing_offsets):
-        stop = wing_offsets[idx + 1] if idx + 1 < len(wing_offsets) else len(wing)
-        if start + 48 > stop or stop > len(wing):
-            raise ValueError(f"invalid field chassis span {idx}: {start}:{stop}")
-        record = wing[start:stop]
-        if len(record) < 48:
-            raise ValueError(f"truncated field chassis record {idx}")
-        tags=struct.unpack_from(">8H",record,32)
-        frame_offsets=[n&32767 for n in tags]
-        if frame_offsets[0] != 48 or any(a >= b for a, b in zip(frame_offsets, frame_offsets[1:])):
-            raise ValueError(f"invalid eight-pose offsets in field chassis {idx}")
-        hashes=set();bounds=[]
-        for p,(a,b) in enumerate(zip(frame_offsets,(*frame_offsets[1:],len(record)))):
-            if (a|b|start)&1: raise ValueError(f"unaligned record {idx}:{p}")
-            frame=cel_codec.decode(record[a:b],960,word_padded=True)
-            if p==0: idle=frame
-            elif tags[p]&32768: frame=bytes(l^r for l,r in zip(frame,idle))
-            hashes.add(frame)
-            tex=unpack4(frame,48,40); yy,xx=np.nonzero(tex)
-            bounds.append([int(xx.min()),int(yy.min()),int(xx.max()+1),int(yy.max()+1)])
-            if idx==3: poses_for_live.append(np.repeat(np.repeat(tex,2,axis=1),2,axis=0))
-        spans.append({"chassis": NAMES[idx // 5][idx % 5], "start": start, "end": stop,
-                      "bytes": stop - start, "poses": 8})
-        field_counts.append({"chassis": NAMES[idx // 5][idx % 5], "unique_frames": len(hashes),
-                             "bounds": bounds})
+    banks=field_bank(wing,15)
+    poses_for_live=[np.repeat(np.repeat(tex,2,axis=1),2,axis=0) for tex in banks[3][1]]
+    field_counts=[]
+    for idx,(_,frames) in enumerate(banks):
+        unique=len({tex.tobytes() for tex in frames})
+        if unique!=10: raise ValueError(f'chassis {idx} has only {unique} distinct poses')
+        field_counts.append(dict(chassis=NAMES[idx//5][idx%5],unique_frames=unique))
 
     motion = {}
     for name in ("live","motion"):
@@ -170,32 +155,35 @@ def main(run):
         if fraction<MIN_MATCH: raise ValueError(f"{name}: no matching Patchwing pose ({fraction:.3%})")
         motion[name]=dict(pose=p,matching_opaque=matched,opaque=count,fraction=round(fraction,6))
 
-    turn_blob=(ROOT/"assets/union-turns.bin").read_bytes()
-    turns,pos=word_span(turn_blob,0,24*960)
-    aft,end=word_span(turn_blob,pos,12*960)
-    if end!=len(turn_blob): raise ValueError("unexpected trailing direction data")
-    turns+=aft
-    expected=np.asarray(Image.open(ROOT/"build/candidates/wing-turns.png").convert("RGB"),dtype=np.int16)
-    for a in range(3):
-        for k in range(3):
-            for p in range(4):
-                frame=(a*3+k)*4+p;box=(k*3+a)*40
-                tex=unpack4(turns[frame*960:(frame+1)*960],48,40)
-                sample_rgb=expected[box:box+40,p*48:(p+1)*48]
-                if score(sample_rgb,tex,palettes[k][0])[2]<.99:
-                    raise ValueError(f"direction bank disagrees with baked pose {k}:{a}:{p}")
+    bearings=field_bank((ROOT/'assets/union-turns.bin').read_bytes(),9)
+    cuts=(ROOT/'assets/field-cuts.bin').read_bytes()
+    if len(cuts)!=8*24: raise ValueError('wrong field crop count')
+    occupied=[]
+    for g,(clut,frames) in enumerate(banks+bearings):
+        if g>=15 and not np.array_equal(clut,banks[(g-15)//3][0]):
+            raise ValueError('turns must share their main chassis palette')
+        x,y,w,h,base,step=struct.unpack_from('>4B2H',cuts,8*g)
+        a=0x40000+8*base;b=a+32+10*step*8
+        if a%32: raise ValueError(f'bearing {g} has an unaligned VDP1 CLUT')
+        if step*8<w*h//2 or w%8 or x%4 or x+w>48 or y+h>40:
+            raise ValueError(f'invalid bearing crop {g}')
+        if not any(lo<=a<b<=hi for lo,hi in ((0x40000,0x5c400),(0x61c00,0x67600))):
+            raise ValueError(f'bearing {g} overruns its VDP1 gap')
+        if any(a<d and c<b for c,d in occupied): raise ValueError('two bearings overlap')
+        occupied.append((a,b))
+        for tex in frames:
+            if not np.count_nonzero(tex)==np.count_nonzero(tex[y:y+h,x:x+w]):
+                raise ValueError(f'cropped away visible ink in bearing {g}')
 
-    output = ROOT / "build" / "qa"
-    output.mkdir(parents=True, exist_ok=True)
-    gallery.save(output / "sortie-roster.png")
+    gallery.save(run / "sortie-roster.png")
     report = {"run": str(run), "source_assets": {"studio_views": str(studio_path),
               "wing_frames": str(wings_path), "specialist_cluts": str(specialists_path)},
               "opaque_pixel_tolerance": TOLERANCE, "required_match_fraction": MIN_MATCH,
               "armory": matches, "additional_views": extra, "motion": motion,
-              "field_spans": spans, "field_frames": field_counts, "directional_frames":36,
-              "gallery": str(output / "sortie-roster.png")}
-    (output / "sortie-proof.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-    print(f"Verified {len(matches)} armory captures; wrote {output / 'sortie-proof.json'}")
+              "field_frames": field_counts, "directional_frames":90,
+              "gallery": str(run / "sortie-roster.png")}
+    (run / "sortie-proof.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    print(f"Verified {len(matches)} armory captures, 150 poses and 90 directional frames; {run/'sortie-proof.json'}")
 
 
 if __name__ == "__main__":

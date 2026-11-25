@@ -11,23 +11,18 @@
 typedef char FieldVramBounds[(CONTACT_ART+CONTACT_BYTES<=ROAD_ART)?1:-1];
 enum { PANEL_WIDTH=40, MAP_FRAME_BYTES=32*56/2, MAP_GROUP_BYTES=32+3*MAP_FRAME_BYTES,
        MAP_BYTES=9*MAP_GROUP_BYTES };
-/* The two gaps straddling effects/ground hold 36 four-bit directional frames.
-   All poses of one chassis share its RGB555 lookup table. SRCA/COLR use 8-byte units. */
+/* Cropped bearings occupy the chassis slot and the gap before sector hulls. */
 #define TURN_A 0x61c00
-#define TURN_B 0x7c000
-#define TURN_BYTES (48 * 40 / 2)
-typedef char MapVramBounds[(ROAD_ART+MAP_BYTES<=TURN_B)?1:-1];
 #define PROP_A 0x68a00
 #define PROP_B 0x7ee00
+typedef char MapVramBounds[(ROAD_ART+MAP_BYTES<=PROP_B)?1:-1];
 #define PROP_BYTES 1376
-extern const Uint16 biomeProps[];
-extern const Uint16 meridianTurns[];
+extern const unsigned char fieldSheets[];
+extern const Uint32 meridianTurns[];
 extern const unsigned char fieldForts[], fieldFittings[];
-extern const Uint16 roads[];
 #define LANDMARK_BASE 0x5c400
 #define LANDMARK_BYTES (32+2*56*64/2)
-extern const Uint16 fieldLandmarks[];
-typedef char ChassisVramBounds[(CHASSIS_VRAM+3*KINDS*CHASSIS_BYTES<=LANDMARK_BASE &&
+typedef char ChassisVramBounds[(CHASSIS_VRAM<LANDMARK_BASE &&
                                 LANDMARK_BASE+3*LANDMARK_BYTES<=SKY_BASE &&
                                 SKY_BASE+SKY_COUNT*SKY_BYTES<=TURN_A) ? 1 : -1];
 typedef char SpecialistVramBounds[(PROP_A+3*PROP_BYTES<=SPECIALIST_VRAM &&
@@ -242,29 +237,38 @@ static int fieldUnits(const unsigned char *cut,int offset) {
     return (cut[offset]<<8)|cut[offset+1];
 }
 
+static const unsigned char *installSheets(const unsigned char *p,int addr,int count,int bytes) {
+    volatile Uint16 *dst=(volatile Uint16 *)(SpriteVRAM+addr);
+    while (count--) {
+        int n=(p[0]<<8)|p[1];
+        unpackCel(p+2,celScratch,bytes);
+        for (int j=0;j<bytes/2;j++) *dst++=celScratch[j];
+        p+=2+n;
+    }
+    return p;
+}
+
 void paintUnits(void) {
     static int resident;
     if (resident) { effectsInit(); return; }
     resident = 1;
-    const Uint16 *turn=unpackWords(meridianTurns,(volatile Uint16 *)(SpriteVRAM+TURN_A),24*TURN_BYTES/2);
-    unpackWords(turn,(volatile Uint16 *)(SpriteVRAM+TURN_B),12*TURN_BYTES/2);
+    const unsigned char *sheet=installSheets(fieldSheets,PROP_A,3,PROP_BYTES);
+    sheet=installSheets(sheet,PROP_B,3,PROP_BYTES);
+    sheet=installSheets(sheet,LANDMARK_BASE,3,LANDMARK_BYTES);
+    installSheets(sheet,ROAD_ART,9,MAP_GROUP_BYTES);
     volatile Uint16 *v;
-    const Uint16 *prop = biomeProps;
-    v = (volatile Uint16 *)(SpriteVRAM + PROP_A);
-    for (int i = 0; i < 3 * PROP_BYTES / 2; i++) v[i] = *prop++;
-    v = (volatile Uint16 *)(SpriteVRAM + PROP_B);
-    for (int i = 0; i < 3 * PROP_BYTES / 2; i++) v[i] = *prop++;
     v = (volatile Uint16 *)(SpriteVRAM + SPECIALIST_VRAM);
     for (int i = 0; i < SPECIALIST_BYTES/2; i++) v[i] = specialistCluts[i];
-    for (int k=0;k<3*KINDS;k++) {
+    for (int k=0;k<3*KINDS+9;k++) {
         const unsigned char *cut=fieldCuts+8*k;
-        const Uint16 *record=(const Uint16 *)((const unsigned char *)wingFrames+wingFrames[k]);
+        const Uint32 *bank=k<3*KINDS?wingFrames:meridianTurns;
+        const Uint16 *record=(const Uint16 *)((const unsigned char *)bank+bank[k<3*KINDS?k:k-3*KINDS]);
         int stride=fieldUnits(cut,6)*8, rowWords=cut[2]/4;
         v=(volatile Uint16 *)(SpriteVRAM+CHASSIS_VRAM+fieldUnits(cut,4)*8);
         for (int i=0;i<16;i++) *v++=record[i];
         Uint16 *idle=celScratch+FRAME_BYTES/2;
         expandField(record,0,idle);
-        for (int pose=0;pose<8;pose++) {
+        for (int pose=0;pose<FIELD_POSES;pose++) {
             const Uint16 *frame=idle;
             if (pose) {
                 expandField(record,pose,celScratch);
@@ -276,8 +280,6 @@ void paintUnits(void) {
             for (int i=rowWords*cut[3];i<stride/2;i++) *v++=0;
         }
     }
-    v=(volatile Uint16 *)(SpriteVRAM+LANDMARK_BASE);
-    for (int i=0;i<3*LANDMARK_BYTES/2;i++) v[i]=fieldLandmarks[i];
     v = (volatile Uint16 *)(SpriteVRAM + BASE_ART);
     const unsigned char *src=fieldForts;
     for (int record=0;record<13;record++) {
@@ -289,9 +291,6 @@ void paintUnits(void) {
         for (int i=0;i<bytes/2;i++) *v++=celScratch[i];
         if (record==8) src=fieldFittings;
     }
-    v = (volatile Uint16 *)(SpriteVRAM + ROAD_ART);
-    for (int i = 0; i < MAP_BYTES/2; i++)
-        v[i] = roads[i];
     effectsInit();
 }
 /* Sort world footprints, not view-relative quotients. Panning must never
@@ -343,37 +342,32 @@ static void drawVehicle(int s, int i) {
     tile(pos.u - 4, pos.v + 4, 7, 2, 0, s ? RGB(31, 9, 8) : RGB(7, 28, 23), 460);
     if (v->variant)
         tile(pos.u + 3, pos.v + 4, 3, 2, 1, RGB(31, 22, 6), 459);
-    int pose = v->flash ? (v->flash >= 4 ? 6 : 7)
-               : game.fighting && !v->cooldown ? 1 + ((game.tick >> 2) + i) % 5 : 0;
-    const unsigned char *cut=fieldCuts+8*chassisIndex(race,k);
-    int addr = CHASSIS_VRAM + fieldUnits(cut,4)*8;
+    /* A reloading chassis can still be pursuing a new target. Drive its
+       gait from the simulation's range decision, not a guessed cooldown. */
+    static const unsigned char stride[3][KINDS]={{0,1,1,0,1},{1,0,1,1,0},{0,0,1,0,1}};
+    static const unsigned char gait[]={1,1,1,2,2,2,3,3,3,4,4,4,5,5,5,5};
+    int pose=0;
+    if (v->flash) pose=v->flash>=5?6:v->flash>=3?7:9;
+    else if (game.fighting && pursuing[s][i])
+        pose=gait[((game.tick>>stride[race][k])+i*3)&15];
+    else if (game.fighting && v->cooldown>0 && v->cooldown<=5) pose=8;
+    int idx=chassisIndex(race,k), bearing=idx;
+    if (!race && k<3) {
+        static const signed char angle[]={-1,0,-1,1,1,2,1,-1};
+        int a=angle[v->facing];
+        if (a>=0) bearing=3*KINDS+k*3+a;
+    }
+    const unsigned char *cut=fieldCuts+8*bearing;
+    int addr=CHASSIS_VRAM+fieldUnits(cut,4)*8;
     SPRITE sprite = {0};
     Point facing = heading[v->facing];
     sprite.CTRL = (facing.u - facing.v < 0 || (facing.u == facing.v && s)) ? 0x10 : 0;
     sprite.PMOD = 0x88;
-    sprite.COLR = (v->variant ? SPECIALIST_VRAM + chassisIndex(race,k)*32 : addr)/8;
+    sprite.COLR = (v->variant ? SPECIALIST_VRAM + idx*32 : addr)/8;
     sprite.SIZE = ((cut[2]/8) << 8) | cut[3];
     sprite.SRCA = (addr + 32 + pose*fieldUnits(cut,6)*8)/8;
     sprite.XA = p.u - 160 - 24 + ((sprite.CTRL & 0x10) ? 48-cut[0]-cut[2] : cut[0]);
     sprite.YA = p.v - 112 - 36 + cut[1];
-    if (!race && k < 3) {
-        /* Meridian is rendered from the model's actual bearing rather than
-           making a head-on advance look like a sideways slide. */
-        static const signed char angle[8] = {-1,0,-1,1,1,2,1,-1};
-        int a = angle[v->facing];
-        if (a >= 0) {
-            int addr = a == 2 ? TURN_B : TURN_A + a*12*TURN_BYTES;
-            static const unsigned char turnPose[8] = {0,1,1,2,2,1,3,0};
-            sprite.SRCA = (addr + (4*k+turnPose[pose])*TURN_BYTES)/8;
-            sprite.SIZE = (6 << 8) | 40;
-            sprite.XA = p.u - 160 - 24;
-            sprite.YA = p.v - 112 - 36;
-        }
-    }
-    if (race == 1 && k > 0 && game.fighting)
-        sprite.YA -= 1 + ((game.tick / 9 + i) & 1);
-    if (v->flash > 3)
-        sprite.XA += (sprite.CTRL & 0x10) ? 1 : -1;
     slSetSprite(&sprite, depth * 65536);
 }
 static void structures(int s,unsigned frame) {

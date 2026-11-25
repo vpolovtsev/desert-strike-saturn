@@ -1,5 +1,6 @@
 #include "battle.h"
 Match game;
+unsigned char pursuing[2][MAX_UNITS];
 char *factions[] = {"Meridian Union", "Aurelian Court", "Marrow Choir"};
 char *locales[] = {"Copper Mesa", "The Gilded Vault", "Suture Fen"};
 const Unit units[3][KINDS] = {
@@ -494,7 +495,8 @@ void battle(void) {
             int du = goal.u - v->position.u, dv = goal.v - v->position.v;
             if (du || dv)
                 v->facing = dir(du, dv);
-            if (sq(v->position, goal) > range * range) {
+            pursuing[s][i] = sq(v->position, goal) > range * range;
+            if (pursuing[s][i]) {
                 if (paceReady[pace])
                     next[s][i] = advance(v, goal);
             } else if (!v->cooldown) {

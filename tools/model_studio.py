@@ -86,8 +86,8 @@ def main():
     for race, fleet in enumerate(wing_art.FLEETS):
         for kind in range(5):
             poses = fleet.models(kind)
-            if len(poses) != 8:
-                raise ValueError("each fleet model must provide eight poses")
+            if len(poses)!=wing_art.POSES:
+                raise ValueError("studio and field pose sets disagree")
             palette = palettes[race * 5 + kind]
             words = np.frombuffer(palette, dtype=">u2").astype(np.uint16)[1:]
             colors = np.column_stack((words & 31, (words >> 5) & 31,

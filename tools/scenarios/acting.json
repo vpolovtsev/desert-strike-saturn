@@ -1,0 +1,11 @@
+[
+  {"wait_ms":14000,"key":"START"},
+  {"wait_ms":350,"key":"C"},
+  {"capture":"01-approach"},
+  {"wait_ms":350,"capture":"02-closing"},
+  {"wait_ms":350,"capture":"03-opening-fire"},
+  {"wait_ms":550,"capture":"04-engagement"},
+  {"wait_ms":650,"capture":"05-salvo"},
+  {"wait_ms":1000,"capture":"06-action"},
+  {"wait_ms":1500,"capture":"07-aftermath"}
+]

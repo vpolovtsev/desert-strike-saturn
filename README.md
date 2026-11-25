@@ -4,7 +4,7 @@
 
 ## Play
 
-Run `play.cmd` from the repository on Windows, or extract `build/Desert-Strike-Black-Iris-Phaseworks.zip` and open **`game.cue`** in a Saturn emulator. Keep the ISO and **seven** numbered WAVs alongside it. Opening the ISO alone omits the soundtrack.
+Run `play.cmd` from the repository on Windows, or extract `build/Desert-Strike-Black-Iris-Keyframe.zip` and open **`game.cue`** in a Saturn emulator. Keep the ISO and **seven** numbered WAVs alongside it. Opening the ISO alone omits the soundtrack.
 
 Press **Start** at the title. **Left/Right** selects a fleet, **Up/Down** switches Campaign / Free Skirmish, **X** toggles that faction's guidance, and **C** restores the last battle checkpoint. In skirmish, shoulders choose the theater; every chassis and kit is available. In campaign, **Start** opens the navigation chart.
 
@@ -60,7 +60,7 @@ Use **Y → Save checkpoint** during deployment or battle. **Load checkpoint** r
 
 ## Graphics and audio
 
-VDP1 draws the flight deck, carrier exterior, escort and breaking Iris rings as real-time polygons. VDP2 supplies orbital plates. All fifteen chassis have eight individually posed 4bpp combat frames and a specialist livery; the first three Meridian machines also have three extra bearings. The armory shows four native 96×80 studies of each sculpt and can switch to the actual field animation. Its views share the battle palettes, so kit markings agree across the armory, portrait and battlefield.
+VDP1 draws the carrier exterior, flight deck, escort and breaking Iris rings as real-time polygons. On the battlefield every chassis has ten sculpted poses: neutral, five movement keys, a brace, a strike, a follow-through and a settle. A unit still strides while reloading if its target moves out of range. The Survey Kite, Anchor Rig and Horizon Array retain those actions from three extra bearings. **C → Z** in the armory cycles four native 96×80 studies and the live sprites; the kit markings and model geometry are the same ones you see in combat.
 
 Each carrier has its own interior, exterior, orbital sky and launch sounds. **Wayline Seven** is a Meridian survey carrier: retracting deck jaws, a numbered catapult and a bridge island above twin booms. The Court's **Corona of Hours** suspends its courier inside the Votive Gate; enamel shutters part, and the ship rises through the hollow of a crowned annulus. The Choir's **Mother-of-Echoes** opens a living brood throat. Its shell carries breathing sacs, pale ribs and three trailing fronds. The three departures use native VDP1 geometry rather than film clips.
 

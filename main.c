@@ -460,7 +460,9 @@ static void armory(void) {
     right(202,9,100,UI_VALUE,variant?kitName[race][kind]:"Standard pattern");
     left(40,23,70,UI_LABEL,"ARMORY / HIRE"); uiNumber(111,23,19,unitCost(race,kind,variant),UI_VALUE);
     right(174,23,95,UI_LABEL,"TREASURY"); uiNumber(274,23,28,game.credits[0],UI_VALUE);
-    box(8,39,112,86);box(124,39,188,86);armoryCard(race,kind,variant,armoryView,(frame>>3)&7);
+    static const unsigned char studyCycle[]={0,1,2,3,4,5,8,6,7,9};
+    box(8,39,112,86);box(124,39,188,86);
+    armoryCard(race,kind,variant,armoryView,armoryView?0:studyCycle[(frame>>3)%10]);
     if (!dossierDirty) return;
     dossierDirty=0;
     const Slot *installed=slotAt(0,column,row);

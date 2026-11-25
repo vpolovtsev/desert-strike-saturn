@@ -43,6 +43,8 @@ typedef struct {
     int cost, hp, power, range, delay, pace;
 } Unit;
 extern Match game;
+/* Presentation only, overwritten on each battle tick; never journaled. */
+extern unsigned char pursuing[2][MAX_UNITS];
 extern const Unit units[3][KINDS];
 extern const Point heading[8];
 extern const char *kitName[3][KINDS], *kitInfo[3][KINDS];

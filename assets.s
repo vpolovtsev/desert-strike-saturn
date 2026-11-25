@@ -28,9 +28,9 @@ _fieldForts:
 _fieldFittings:
     .incbin "assets/field-fittings.lz"
     .align 2
-    .global _roads
-_roads:
-    .incbin "assets/ground.spr"
+    .global _fieldSheets
+_fieldSheets:
+    .incbin "build/field-bank.lz"
     .align 2
     .global _sectorPlate
 _sectorPlate:
@@ -40,10 +40,6 @@ _sectorPlate:
 _meridianTurns:
     .incbin "assets/union-turns.bin"
     .align 2
-    .global _biomeProps
-_biomeProps:
-    .incbin "assets/biome-props.bin"
-    .align 2
     .global _slipwayPlate
 _slipwayPlate:
     .incbin "assets/slipway.lz"
@@ -51,10 +47,6 @@ _slipwayPlate:
     .global _irisPlate
 _irisPlate:
     .incbin "assets/iris.lz"
-    .align 2
-    .global _fieldLandmarks
-_fieldLandmarks:
-    .incbin "assets/landmarks.bin"
     .align 2
     .global _skyObjects
 _skyObjects:

@@ -5,6 +5,7 @@ indexes both bearings, both armory resolutions and the specialist livery.
 """
 from pathlib import Path
 import struct
+from concurrent.futures import ProcessPoolExecutor
 
 import cv2
 import numpy as np
@@ -22,8 +23,9 @@ CANDIDATES = ROOT / "build" / "candidates"
 FRAME = W * H // 2
 SUPERSAMPLE = 3
 ANGLES = (0, 45, -90, -135)
-# Runtime turnPose maps the eight animation slots to these four source poses.
-TURN_POSES = (0, 1, 3, 6)
+POSES = 10
+# Fixed VDP1 gaps; fieldCuts stores each palette address relative to 0x40000.
+SLOTS = ((0x40000,0x5c400), (0x61c00,0x67600))
 FLEETS = (meridian_fleet, court_fleet, choir_fleet)
 # Maximum silhouette per chassis; a Tick is one member of a two-body cell.
 BOUNDS = (
@@ -70,6 +72,7 @@ def render(scene, angle, placement, size=(W,H), organic=False):
     w,h=size
     depth = np.full((h * ss, w * ss), -np.inf)
     rgba = np.zeros((h * ss, w * ss, 4), dtype=np.uint8)
+    luminous=np.zeros(depth.shape,dtype=bool)
     view = np.array((1., 1., .84))
     key = np.array((-.16, .74, 1.06))
     key /= np.linalg.norm(key)
@@ -127,18 +130,27 @@ def render(scene, angle, placement, size=(W,H), organic=False):
             pixels = rgba[y0:y1, x0:x1]
             pixels[mask, :3] = np.clip(wa[mask,None]*shades[0]+wb[mask,None]*shades[j]+wc[mask,None]*shades[j+1],0,255)
             pixels[mask, 3] = 255
-    # Dark-side contacts only: depth discontinuities between solid surfaces,
-    # never the transparent background. Work at raster sample resolution so
-    # the resulting crease stays attached to the geometry across poses.
+            luminous[y0:y1,x0:x1][mask]=emissive
+    # Bake short contact shadows towards the key. Test projected taps in
+    # model units: a forearm shades the chest behind it, but a recess does
+    # not darken just because it borders empty sky. No runtime shadow maps.
     solid=np.isfinite(depth)
-    z=np.where(solid,depth*scale,0.)
-    occ=np.zeros_like(z)
-    for dx,dy in ((ss,ss),(0,ss),(ss,0)):
-        neighbor=np.roll(z,(dy,dx),(0,1))
-        valid=solid & np.roll(solid,(dy,dx),(0,1))
-        occ+=np.where(valid,np.clip((neighbor-z-1.8)/7,0,1),0)
-    occ=np.minimum(occ,1.5)
-    rgba[:,:,:3]=np.uint8(rgba[:,:,:3]*(1-.16*occ[:,:,None]))
+    z=np.where(solid,depth,0.)
+    cast=np.zeros_like(z)
+    light_xy=project(key[None,:])[0]*scale*ss
+    for distance in (.10,.20,.34,.55,.82):
+        dx,dy=np.rint(light_xy*distance).astype(int)
+        if dx==dy==0: continue
+        near=np.roll(z,(-dy,-dx),(0,1))
+        valid=solid & np.roll(solid,(-dy,-dx),(0,1))
+        if dx<0: valid[:,:-dx]=False
+        elif dx>0: valid[:,-dx:]=False
+        if dy<0: valid[:-dy,:]=False
+        elif dy>0: valid[-dy:,:]=False
+        blocked=np.clip((near-z-distance*(key@view)-.10)*2.6,0,1)
+        cast=np.maximum(cast,np.where(valid,blocked*(1-.45*distance),0))
+    shade=1.-np.where(luminous,0,cast)*(.26 if organic else .32)
+    rgba[:,:,:3]=np.uint8(rgba[:,:,:3]*shade[:,:,None])
     # Half-pixel cool keyline underneath; a bright desert and dark fen
     # must both preserve the silhouette. Not a full-width cartoon border.
     outer=cv2.dilate(solid.astype(np.uint8),np.ones((3,3),np.uint8)).astype(bool)&~solid
@@ -214,8 +226,8 @@ def pack_frames(frames, palette):
 
 def field_cut(chunks, palette_offset):
     """Describe a common transparent crop and its eventual resident layout."""
-    pixels = np.frombuffer(b"".join(chunks), dtype=np.uint8).reshape(8, H, W // 2)
-    visible = np.empty((8, H, W), dtype=bool)
+    pixels = np.frombuffer(b"".join(chunks), dtype=np.uint8).reshape(POSES, H, W // 2)
+    visible = np.empty((POSES, H, W), dtype=bool)
     visible[:, :, ::2] = (pixels >> 4) != 0
     visible[:, :, 1::2] = (pixels & 15) != 0
     _, ys, xs = np.nonzero(visible)
@@ -282,17 +294,35 @@ def save_sheet(rows, name, qa):
         qa / (name + "-2x.png"))
 
 
-def turn_bank(raw):
-    words=np.frombuffer(raw,'>u2')
-    result=bytearray()
-    start=0
-    while start<len(words):
-        clear=words[start]==0; end=start+1
-        while end<len(words) and (words[end]==0)==clear: end+=1
-        result.extend(int((end-start)|(0x8000 if clear else 0)).to_bytes(2,'big'))
-        if not clear: result.extend(raw[start*2:end*2])
-        start=end
-    return result
+def pack_bank(records, cuts, cursors):
+    """All ten poses of a bearing stay together; never straddle a VRAM gap."""
+    atlas=bytearray(4*len(records))
+    for i,(clut,chunks) in enumerate(records):
+        cut,stride=field_cut(chunks,0)
+        size=32+POSES*stride*8
+        bank=next((j for j,(_,end) in enumerate(SLOTS) if ((cursors[j]+31)&~31)+size<=end),None)
+        if bank is None: raise ValueError(f'No contiguous VDP1 slot for {size} bytes')
+        # Each 16-word CLUT requires 32-byte alignment, not just the
+        # eight-byte units used for pose addresses. Ten cels of odd stride
+        # no longer supply that alignment implicitly.
+        base=(cursors[bank]+31)&~31
+        cuts.extend(cut[:4]+struct.pack('>HH',(base-SLOTS[0][0])//8,stride))
+        cursors[bank]=base+size
+        record=bytearray(clut+bytes(2*POSES))
+        for p,chunk in enumerate(chunks):
+            stream=cel_codec.encode(chunk); flag=0
+            if p:
+                delta=cel_codec.encode(bytes(x^y for x,y in zip(chunk,chunks[0])))
+                if len(delta)<len(stream): stream,flag=delta,0x8000
+            restored=cel_codec.decode(stream,FRAME)
+            if flag: restored=bytes(x^y for x,y in zip(restored,chunks[0]))
+            if restored!=chunk: raise ValueError(f'Invalid pose {i}:{p}')
+            struct.pack_into('>H',record,32+2*p,len(record)|flag)
+            record.extend(stream)
+            if len(record)&1: record.append(0)
+        struct.pack_into('>I',atlas,4*i,len(atlas))
+        atlas.extend(record)
+    return atlas
 
 def comparison_sheet(normal_rows, variant_rows, destination):
     """Compare decoded pose zero against the approved field banks at 1:1."""
@@ -316,68 +346,44 @@ def comparison_sheet(normal_rows, variant_rows, destination):
     sheet.save(destination)
 
 
+def bake_chassis(index):
+    race,kind=divmod(index,5)
+    scenes=FLEETS[race].models(kind)
+    if len(scenes)!=POSES: raise ValueError(f'chassis {race}:{kind} needs {POSES} poses')
+    angles=ANGLES if race==0 and kind<3 else ANGLES[:1]
+    scale=fit(scenes,angles,BOUNDS[race][kind])
+    batches=[[render(scene,a,scale,organic=race==2) for scene in scenes] for a in angles]
+    palette=palette_for([frame for batch in batches for frame in batch])
+    banks=[]
+    for batch in batches:
+        data=pack_frames(batch,palette)
+        banks.append([data[i:i+FRAME] for i in range(0,len(data),FRAME)])
+    return clut_bytes(palette),clut_bytes(specialist(palette,race,kind)),banks
+
+
 def main():
-    atlas = bytearray(15*4)
-    field_cuts = bytearray()
-    field_bytes = 0
-    variants = bytearray()
-    turn_records = [[None] * 3 for _ in range(3)]
-    normal_rows, variant_rows, turn_rows = [], [], []
-    for race, fleet in enumerate(FLEETS):
-        for kind in range(5):
-            scenes = fleet.models(kind)
-            if len(scenes) != 8:
-                raise ValueError("each chassis must have eight poses")
-            angles = ANGLES if race == 0 and kind < 3 else ANGLES[:1]
-            scale = fit(scenes, angles, BOUNDS[race][kind])
-            main_frames = [render(scene, 0, scale, organic=race == 2) for scene in scenes]
-            turns = [[render(scenes[p], angle, scale, organic=race == 2) for p in TURN_POSES]
-                     for angle in angles[1:]]
-            palette = palette_for(main_frames + [frame for row in turns for frame in row])
-            clut = clut_bytes(palette)
-            variant = clut_bytes(specialist(palette, race, kind))
-            packed = pack_frames(main_frames, palette)
-            variants.extend(variant)
-            chunks = [packed[p*FRAME:(p+1)*FRAME] for p in range(8)]
-            cut, frame_step = field_cut(chunks, field_bytes)
-            field_cuts.extend(cut)
-            field_bytes += 32 + 8 * frame_step * 8
-            print(f"field cut {race}/{kind}: left={cut[0]} top={cut[1]} "
-                  f"width={cut[2]} height={cut[3]} "
-                  f"palette={int.from_bytes(cut[4:6], 'big')} step={frame_step}")
-            record=bytearray(clut+bytes(16))
-            for p,chunk in enumerate(chunks):
-                stream=cel_codec.encode(chunk); flag=0
-                if p:
-                    difference=cel_codec.encode(bytes(a^b for a,b in zip(chunk,chunks[0])))
-                    if len(difference)<len(stream): stream,flag=difference,0x8000
-                restored=cel_codec.decode(stream,FRAME)
-                if flag: restored=bytes(a^b for a,b in zip(restored,chunks[0]))
-                if restored!=chunk: raise ValueError("invalid combat pose stream")
-                if len(stream) & 1:
-                    stream += b"\0"
-                struct.pack_into('>H',record,32+2*p,len(record)|flag)
-                record.extend(stream)
-            struct.pack_into('>I',atlas,(race*5+kind)*4,len(atlas))
-            atlas.extend(record)
-            normal_rows.append([decode(chunk, clut) for chunk in chunks])
-            variant_rows.append([decode(chunk, variant) for chunk in chunks])
-            if turns:
-                for a, frames in enumerate(turns):
-                    data = pack_frames(frames, palette)
-                    turn_records[a][kind] = data
-                    turn_rows.append([decode(data[p*FRAME:(p+1)*FRAME], clut)
-                                      for p in range(4)])
-    turns = b"".join(turn_records[a][k] for a in range(3) for k in range(3))
-    if len(turns)!=34560 or len(variants)!=480:
-        raise ValueError("unexpected atlas or CLUT size")
-    turns=turn_bank(turns[:24*FRAME])+turn_bank(turns[24*FRAME:])
-    CANDIDATES.mkdir(parents=True, exist_ok=True)
+    records,turn_records=[],[]
+    variants=bytearray()
+    normal_rows,variant_rows,turn_rows=[],[],[]
+    # Independent meshes. Preserve output order and keep all artifact writes
+    # in the parent process.
+    with ProcessPoolExecutor(max_workers=6) as workers:
+        for clut,variant,(main,*turns) in workers.map(bake_chassis,range(15)):
+            variants.extend(variant);records.append((clut,main))
+            normal_rows.append([decode(chunk,clut) for chunk in main])
+            variant_rows.append([decode(chunk,variant) for chunk in main])
+            for turn in turns:
+                turn_records.append((clut,turn))
+                turn_rows.append([decode(chunk,clut) for chunk in turn])
+    cuts=bytearray();cursors=[base for base,_ in SLOTS]
+    atlas=pack_bank(records,cuts,cursors)
+    turns=pack_bank(turn_records,cuts,cursors)
+    CANDIDATES.mkdir(parents=True,exist_ok=True)
     for name, data in (("wing-frames.bin", atlas), ("union-turns.bin", turns),
                        ("specialist-cluts.bin", variants)):
         (CANDIDATES / name).write_bytes(data)
-    (CANDIDATES / "field-cuts.bin").write_bytes(field_cuts)
-    print(f"Field resident bytes: {field_bytes}")
+    (CANDIDATES / "field-cuts.bin").write_bytes(cuts)
+    print("Resident bank bytes:",[end-base for end,(base,_) in zip(cursors,SLOTS)])
     qa = CANDIDATES
     save_sheet(normal_rows, "wing-frames", qa)
     save_sheet(variant_rows, "wing-specialists", qa)

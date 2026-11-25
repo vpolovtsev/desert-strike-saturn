@@ -14,6 +14,7 @@ import sys
 import cv2
 import numpy as np
 
+from sortie_proof import field_bank
 from terrain_proof import native, rgb555
 
 
@@ -37,11 +38,50 @@ def read_commands(path):
     for q in struct.iter_unpack('<16H', vram):
         if q[0] & 0x8000:
             break
-        if (q[0] & 15) == 0 and q[2] == 0x88 and 0x40000 <= q[4] * 8 < 0x5c400:
+        src=q[4]*8
+        if ((q[0]&15)==0 and q[2]==0x88 and
+                (0x40000<=src<0x5c400 or 0x61c00<=src<0x67600)):
             commands.append(q)
     else:
         raise ValueError('VDP1 command table has no END')
     return vram, commands
+
+
+def verify_installed(vram):
+    """Compare the actual word-swapped VDP1 memory with decoded release art."""
+    assets = Path(__file__).resolve().parents[1] / 'assets'
+    memory = np.frombuffer(vram, dtype='<u2').astype('>u2').tobytes()
+    counts = {'chassis': 0, 'specialist': 0, 'scenery': 0}
+
+    def check(address, data, label):
+        if memory[address:address + len(data)] != data:
+            raise ValueError(f'{label} installation differs at {address:#x}')
+        counts[label] += len(data)
+
+    cuts = (assets / 'field-cuts.bin').read_bytes()
+    groups = field_bank((assets / 'wing-frames.bin').read_bytes(), 15)
+    groups.extend(field_bank((assets / 'union-turns.bin').read_bytes(), 9))
+    poses = 0
+    for group, (palette, keys) in enumerate(groups):
+        x, y, w, h, base, step = struct.unpack_from('>4B2H', cuts, group * 8)
+        address = 0x40000 + base * 8
+        if address % 32:
+            raise ValueError(f'bearing {group} has an unaligned palette')
+        check(address, palette.astype('>u2').tobytes(), 'chassis')
+        address += 32
+        for key in keys:
+            tex = key[y:y+h, x:x+w]
+            packed = ((tex[:, ::2] << 4) | tex[:, 1::2]).tobytes()
+            check(address, packed.ljust(step * 8, b'\0'), 'chassis')
+            address += step * 8
+            poses += 1
+    check(0x69a20, (assets / 'specialist-cluts.bin').read_bytes(), 'specialist')
+    check(0x76000, (assets / 'ground.spr').read_bytes(), 'scenery')
+    check(0x5c400, (assets / 'landmarks.bin').read_bytes(), 'scenery')
+    props = (assets / 'biome-props.bin').read_bytes()
+    check(0x68a00, props[:len(props)//2], 'scenery')
+    check(0x7ee00, props[len(props)//2:], 'scenery')
+    return {'poses': poses, 'exact_bytes': counts}
 
 
 def compose(vram, commands):
@@ -140,6 +180,7 @@ def main(run):
     coverage = matched / expected
     report = {
         'snapshot_frame': snapshot, 'search_frames_inclusive': list(window),
+        'installed': verify_installed(vram),
         'best_frame': frame_number, 'chassis_commands': len(commands),
         'on_screen_chassis_commands': on_screen,
         'field_rows': [FIELD_TOP, FIELD_BOTTOM],
