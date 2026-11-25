@@ -45,6 +45,60 @@ Ratings ratings(int race, int kind, int variant) {
                  stat(race,kind,variant,3), stat(race,kind,variant,4)};
     return r;
 }
+static int fleetHull(int race, int kind, int variant, int rank) {
+    return stat(race, kind, variant, 1) + 2 * rank;
+}
+static int fleetCycle(int race, int kind, int variant, int rank) {
+    int cycle = stat(race, kind, variant, 4) - 2 * rank;
+    return cycle < 6 ? 6 : cycle;
+}
+Ratings fleetRatings(int side, int kind, int variant) {
+    int race = game.race[side];
+    Ratings r = ratings(race, kind, variant);
+    r.hull = fleetHull(race, kind, variant, game.tech[side][0]);
+    r.cycle = fleetCycle(race, kind, variant, game.tech[side][1]);
+    return r;
+}
+static int defenseHull(int item, int rank) { return 7 + item * 4 + 4 * rank; }
+static int defenseShot(int item, int rank) { return rank + item; }
+static int defenseReach(int item, int rank) { return 30 + 8 * item + 4 * rank; }
+static int wavePay(int rank) { return 6 + 2 * rank; }
+int workRank(int side, int item) {
+    return item >= 3 ? game.tech[side][item - 3] :
+           item == 2 ? game.income[side] : game.fort[side][item].level;
+}
+int workLimit(int item) { return item >= 3 ? 2 : 3; }
+WorkStats workStats(int side, int item, int kind, int variant) {
+    WorkStats result = {{0, 0, 0}, {0, 0, 0}};
+    int rank = workRank(side, item), next = rank < workLimit(item) ? rank + 1 : rank;
+    if (item < 2) {
+        Defense *d = &game.fort[side][item];
+        result.now[0] = d->hp > 0 ? d->hp : 0;
+        if (d->hp > 0) {
+            result.now[1] = defenseShot(item, rank);
+            result.now[2] = defenseReach(item, rank);
+        }
+        if (next != rank) {
+            result.next[0] = defenseHull(item, next);
+            result.next[1] = defenseShot(item, next);
+            result.next[2] = defenseReach(item, next);
+        } else {
+            for (int i = 0; i < 3; i++) result.next[i] = result.now[i];
+        }
+    } else if (item == 2) {
+        result.now[0] = wavePay(rank);
+        result.next[0] = wavePay(next);
+    } else {
+        int race = game.race[side];
+        Ratings r = fleetRatings(side, kind, variant);
+        result.now[0] = result.next[0] = r.hull;
+        result.now[1] = result.next[1] = r.cycle;
+        result.now[2] = result.next[2] = r.shot;
+        if (item == 3) result.next[0] = fleetHull(race, kind, variant, next);
+        else result.next[1] = fleetCycle(race, kind, variant, next);
+    }
+    return result;
+}
 int terrainAt(int locale, Point p) {
     if (p.u < 200 || p.u > 400)
         return 0;
@@ -73,13 +127,20 @@ static int sq(Point a, Point b) {
     return u * u + v * v;
 }
 static int mag(int a) { return a < 0 ? -a : a; }
-int occupied(int s, int c, int r) {
+const Slot *slotAt(int s, int c, int r) {
     for (int i = 0; i < game.slots[s]; i++) {
-        Slot p = game.roster[s][i];
-        if (p.column == c && p.row == r)
-            return 1;
+        const Slot *p = &game.roster[s][i];
+        if (p->column == c && p->row == r) return p;
     }
     return 0;
+}
+int occupied(int s, int c, int r) { return slotAt(s, c, r) != 0; }
+int refitFee(int race, const Slot *from, int kind, int variant) {
+    if (!from) return -1;
+    if (from->kind == kind && from->variant == variant) return 0;
+    int difference = unitCost(race, kind, variant) -
+                     unitCost(race, from->kind, from->variant);
+    return 2 + (difference > 0 ? difference : 0);
 }
 static void deploy(void) {
     for (int s = 0; s < 2; s++) {
@@ -95,7 +156,7 @@ static void deploy(void) {
                     v.position.v += n ? 3 : -3;
                 v.kind = k;
                 v.variant = slot.variant;
-                v.hp = stat(race, k, slot.variant, 1) + 2 * game.tech[s][0];
+                v.hp = fleetHull(race, k, slot.variant, game.tech[s][0]);
                 v.facing = s * 4;
                 v.shield = race == 1 && k == 0 ? (slot.variant ? 8 : 4) : 0;
                 v.aim = v.position;
@@ -149,10 +210,8 @@ char *refit(int s, int c, int r, int k, int variant) {
     for (int i = 0; i < game.slots[s]; i++) {
         Slot *p = &game.roster[s][i];
         if (p->column != c || p->row != r) continue;
-        if (p->kind == k && p->variant == variant) return "Already equipped";
-        int difference = unitCost(game.race[s], k, variant) -
-                         unitCost(game.race[s], p->kind, p->variant);
-        int cost = 2 + (difference > 0 ? difference : 0);
+        int cost = refitFee(game.race[s], p, k, variant);
+        if (!cost) return "Already equipped";
         if (game.credits[s] < cost) return "Need more requisition";
         game.credits[s] -= cost;
         p->kind = k;
@@ -164,15 +223,15 @@ char *refit(int s, int c, int r, int k, int variant) {
 }
 int price(int s, int item) {
     if (s < 0 || s > 1 || item < 0 || item > 4) return 0;
-    if (item >= 3) return 6 + 4 * game.tech[s][item - 3];
-    return item == 2 ? 6 + 3 * game.income[s] : 4 + 2 * item + 2 * game.fort[s][item].level;
+    int rank = workRank(s, item);
+    if (item >= 3) return 6 + 4 * rank;
+    return item == 2 ? 6 + 3 * rank : 4 + 2 * item + 2 * rank;
 }
 char *improve(int s, int item) {
     if (s < 0 || s > 1 || game.fighting || item < 0 || item > 4)
         return "Unavailable";
-    int level = item >= 3 ? game.tech[s][item - 3] :
-                item == 2 ? game.income[s] : game.fort[s][item].level;
-    if (level >= (item >= 3 ? 2 : 3)) return "Maximum level";
+    int level = workRank(s, item);
+    if (level >= workLimit(item)) return "Maximum level";
     int cost = price(s, item);
     if (game.credits[s] < cost) return "Need more requisition";
     game.credits[s] -= cost;
@@ -185,7 +244,7 @@ char *improve(int s, int item) {
     else {
         Defense *d = &game.fort[s][item];
         d->level++;
-        d->hp = 7 + item * 4 + 4 * d->level;
+        d->hp = defenseHull(item, d->level);
     }
     return item == 2 ? "Round income increased" : "Defense upgraded and restored";
 }
@@ -397,10 +456,10 @@ void battle(void) {
             }
             Point p = building(s, t);
             int j = closest(enemy, p);
-            int range = 30 + 8 * t + 4 * d->level;
+            int range = defenseReach(t, d->level);
             if (j >= 0 && sq(p, game.field[enemy][j].position) <= range * range) {
                 d->aim = game.field[enemy][j].position;
-                damage[enemy][j] += d->level + t;
+                damage[enemy][j] += defenseShot(t, d->level);
                 d->cooldown = 32;
                 d->flash = 5;
             }
@@ -428,7 +487,7 @@ void battle(void) {
             if (v->flash)
                 v->flash--;
             if (race == 2 && k == 1 && !(game.tick % 65) &&
-                v->hp < stat(race, k, v->variant, 1) + 2 * game.tech[s][0])
+                v->hp < fleetHull(race, k, v->variant, game.tech[s][0]))
                 v->hp++;
             int j = nearest[s][i];
             Point goal = j < 0 ? building(enemy, tier) : game.field[enemy][j].position;
@@ -441,8 +500,7 @@ void battle(void) {
             } else if (!v->cooldown) {
                 v->aim = goal;
                 v->flash = 6;
-                v->cooldown = stat(race, k, v->variant, 4) - 2 * game.tech[s][1];
-                if (v->cooldown < 6) v->cooldown = 6;
+                v->cooldown = fleetCycle(race, k, v->variant, game.tech[s][1]);
                 v->volleys++;
                 if (k == 3) {
                     int best = -1, missing = 0;
@@ -454,8 +512,8 @@ void battle(void) {
                         if (race == 1) {
                             if (ally->shield < 6) shielding[s][a] += 2 + v->variant;
                         } else {
-                            int deficit = stat(race, ally->kind, ally->variant, 1) +
-                                          2 * game.tech[s][0] - ally->hp;
+                            int deficit = fleetHull(race, ally->kind, ally->variant,
+                                                    game.tech[s][0]) - ally->hp;
                             if (deficit <= 0) continue;
                             if (race == 2) healing[s][a] += 1 + v->variant;
                             else if (deficit > missing) { best = a; missing = deficit; }
@@ -485,7 +543,7 @@ void battle(void) {
             Vehicle *v = &game.field[s][i];
             if (v->hp <= 0)
                 continue;
-            int maxhp = stat(game.race[s], v->kind, v->variant, 1) + 2 * game.tech[s][0];
+            int maxhp = fleetHull(game.race[s], v->kind, v->variant, game.tech[s][0]);
             v->hp += healing[s][i];
             if (healing[s][i] && v->hp > maxhp) v->hp = maxhp;
             v->shield += shielding[s][i];
@@ -542,7 +600,7 @@ void battle(void) {
         game.relayCharge = 0;
         game.relayOwner = -1;
         for (int s = 0; s < 2; s++)
-            game.credits[s] += 6 + 2 * game.income[s];
+            game.credits[s] += wavePay(game.income[s]);
         enemyShop();
         deploy();
     }

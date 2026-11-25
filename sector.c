@@ -412,8 +412,92 @@ static void chartShip(int race,int x,int y,int scale,int yaw,unsigned frame) {
     if (y<32+top) y=32+top; else if (y>149-foot) y=149-foot;
     drawShip(race,x,y,scale,yaw,36,frame);
 }
+/* Reject whole short segments at the painted discs and caption bands. The
+   far hemisphere also disappears behind the selected planet's disc. */
+static void astrolabeLine(int target,int far,int x,int y,int u,int v,int color) {
+    if (x<1 || x>318 || u<1 || u>318 || y<32 || y>149 || v<32 || v>149) return;
+    int dx=u-x,dy=v-y,len=dx*dx+dy*dy;
+    for (int i=0;i<=PORTS;i++) {
+        if (i==target && !far) continue;
+        int r=radius[i]+1, ex=fix[i].u-x,ey=fix[i].v-y;
+        if ((ex < -r && ex-dx < -r) || (ex > r && ex-dx > r) ||
+            (ey < -r && ey-dy < -r) || (ey > r && ey-dy > r)) continue;
+        int dot=ex*dx+ey*dy;
+        if (len && dot>0 && dot<len) {
+            int cross=ex*dy-ey*dx;
+            if (cross*cross<=r*r*len) return;
+        } else {
+            if (dot>0) { ex-=dx; ey-=dy; }
+            if (ex*ex+ey*ey<=r*r) return;
+        }
+    }
+    stroke(x,y,u,v,color,370);
+}
+static void astrolabe(int race,int target,unsigned frame) {
+    Point p=fix[target];
+    int r=radius[target]+7, phase=(int)(frame&255)*32;
+    int open=portOpen(race,target);
+    int ink=open?RGB(31,23,11):RGB(20,18,20);
+    /* Two gimbals precess independently. The moving index lamp marks the
+       near half-turn; the painted limb occults it on the back half. */
+    int precess=shipSin((frame&255)*32)/6;
+    for (int ring=0;ring<2;ring++) {
+        int tilt=ring?100+race*14-precess:-88+race*10+precess;
+        int roll=ring?55+precess:-50-precess;
+        int a=ring?-phase:phase, ca=shipSin(a+2048),sa=shipSin(a);
+        int x=p.u+(r*ca>>8), y=p.v+(r*(sa*tilt+ca*roll)>>16);
+        for (int i=1;i<=12;i++) {
+            int b=(ring?-phase:phase)+i*8192/12;
+            int cb=shipSin(b+2048),sb=shipSin(b);
+            int u=p.u+(r*cb>>8),v=p.v+(r*(sb*tilt+cb*roll)>>16);
+            int far=sa+sb<0;
+            int col=far?RGB(12,12,15):ink;
+            if (!ring && i<3 && open) col=RGB(31,29,19);
+            astrolabeLine(target,far,x,y,u,v,col);
+            if (!ring && i==1) {
+                astrolabeLine(target,sa<0,x-2,y,x+2,y,open?RGB(31,30,22):ink);
+                astrolabeLine(target,sa<0,x,y-2,x,y+2,open?RGB(31,30,22):ink);
+            }
+            x=u; y=v; sa=sb;
+        }
+    }
+    /* Locked ports have paired bars rather than the open port's single
+       radial pointers, so the state survives a monochrome display. */
+    for (int side=-1;side<=1;side+=2) {
+        int x=p.u+side*(r+2);
+        astrolabeLine(target,1,x,p.v-3,x,p.v+3,ink);
+        if (!open) astrolabeLine(target,1,x+side*3,p.v-3,x+side*3,p.v+3,ink);
+    }
+}
+static void launchPlume(const View *v,int race,int length,unsigned tick);
+static void corridorShip(int race,int dock,int target,int travel,unsigned frame) {
+    int t=travel, x,y,scale,yaw,bank,mirror=fix[target].u<fix[dock].u;
+    if (t<0) t=0; else if (t>FLIGHT_FRAMES) t=FLIGHT_FRAMES;
+    /* Enter, hold a readable crossing, then shrink toward the optical gate. */
+    if (t<32) {
+        x=62+70*t/32; y=112-13*t/32; scale=180+90*t/32;
+        yaw=28*256+3*256*t/32; bank=28+40*t/32;
+    } else if (t<72) {
+        int q=t-32;
+        x=132+29*q/40; y=99-3*q/40; scale=270-20*q/40;
+        yaw=31*256+2*256*q/40; bank=68-35*q/40;
+    } else {
+        int q=t-72;
+        x=161+27*q/40; y=96+3*q/40; scale=250-140*q/40;
+        yaw=33*256+3*256*q/40; bank=33-25*q/40;
+    }
+    if (mirror) { x=376-x; yaw=16*256-yaw; bank=-bank; }
+    /* Includes the longest wake, wings, aureole and raised canopy. */
+    int w=(64*scale+255)>>8, top=(52*scale+255)>>8, foot=(35*scale+255)>>8;
+    if (x<1+w) x=1+w; else if (x>318-w) x=318-w;
+    if (y<32+top) y=32+top; else if (y>149-foot) y=149-foot;
+    View view={x,y,shipSin(yaw+2048),shipSin(yaw),scale,bank,0};
+    launchPlume(&view,race,t<32?8:t<72?12:6,frame);
+    drawHull(race,view,frame);
+}
 void plotRoute(int race,int dock,int target,int travel,unsigned frame) {
     static const unsigned char prev[PORTS]={ANCHORAGE,0,1,0,1,2,5,5};
+    if (travel>=0) { corridorShip(race,dock,target,travel,frame); return; }
     for(int i=0;i<PORTS;i++) {
         Point p=fix[i]; int r=radius[i]+2;
         linkPorts(prev[i],i,portOpen(race,i),frame);
@@ -421,24 +505,10 @@ void plotRoute(int race,int dock,int target,int travel,unsigned frame) {
             stroke(p.u-3,p.v+r,p.u,p.v+r+2,RGB(11,31,22),370);
             stroke(p.u,p.v+r+2,p.u+5,p.v+r-3,RGB(11,31,22),370);
         }
-        if(i!=target) continue;
-        int ink=portOpen(race,i)?RGB(31,23,11):RGB(18,15,17);
-        r+=((frame/24)&1);
-        for(int side=-1;side<=1;side+=2) {
-            stroke(p.u+side*r,p.v-5,p.u+side*r,p.v+5,ink,370);
-            stroke(p.u+side*r,p.v-5,p.u+side*(r-3),p.v-7,ink,370);
-            stroke(p.u+side*r,p.v+5,p.u+side*(r-3),p.v+7,ink,370);
-        }
+        if (i==target) astrolabe(race,target,frame);
     }
-    Point a=fix[dock],b=fix[target];
-    if (travel<0) { chartShip(race,a.u+4,a.v-11,130,28*256,frame); return; }
-    int t=travel*256/FLIGHT_FRAMES, arch=(t*(256-t))>>8;
-    int mix=t*t*(768-2*t)>>16, swell=arch*arch>>6;
-    int scale=130+swell*4;
-    int x=a.u+(b.u-a.u)*mix/256+((160-(a.u+b.u)/2)*swell>>6);
-    int y=a.v+(b.v-a.v)*mix/256-11+((115-(a.v+b.v)/2)*swell>>6);
-    chartShip(race,x,y,scale,((b.u<a.u?16:0)+28)*256+
-              travel*8*256/FLIGHT_FRAMES,frame);
+    Point a=fix[dock];
+    chartShip(race,a.u+4,a.v-11,130,28*256,frame);
 }
 
 /* Clip at the near plane; VDP1 clips the projected geometry to the raster.

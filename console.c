@@ -2,6 +2,8 @@
 #include "cockpit.h"
 #include "typography.h"
 
+extern const unsigned char fieldForts[];
+
 /* Only installed geometry is retained; typography restores from these shapes,
    not from a second bitmap. Later panels and caps cover earlier ones. */
 typedef struct { int x, y, w, h, cap; } Panel;
@@ -9,7 +11,7 @@ static Panel drawn[16];
 static int panels, portraitKey = -1, theme;
 static volatile Uint16 *const hud = (volatile Uint16 *)VDP2_VRAM_B0;
 static int radarFresh, cardPose = -1, sealX = -1, sealY = -1;
-static int fieldKeysDrawn, focusX, focusY, focusW, focusH;
+static int fieldKeysDrawn, focusX, focusY, focusW, focusH, studyKey = -1;
 
 typedef struct { Uint16 paper, edge, trim, ink, muted, alert; } CockpitPalette;
 static const CockpitPalette palettes[3] = {
@@ -267,6 +269,7 @@ void clearText(void) {
     panels = 0;
     portraitKey = -1;
     cardPose = -1;
+    studyKey = -1;
     sealX = sealY = -1;
     fieldKeysDrawn = 0;
     focusW = 0;
@@ -314,7 +317,6 @@ void armoryCard(int race, int kind, int variant, int view, int pose) {
     if (!changed && cardPose == image) return;
     portraitKey = key;
     cardPose = image;
-    int ink = accent[race];
     const Uint16 *clut = unitPalette(race,kind,variant);
     const unsigned char *src;
     if (view) {
@@ -336,18 +338,98 @@ void armoryCard(int race, int kind, int variant, int view, int pose) {
             out[x] = c ? c : ((x%16==0 || y%16==0) ? grid : matte);
         }
     }
-    if (!changed) return;
-    Ratings r=ratings(race,kind,variant);
-    int cycle=r.cycle-2*game.tech[0][1];
-    int val[]={r.hull+2*game.tech[0][0],r.shot,r.reach,cycle<6?6:cycle};
-    static const unsigned char max[]={26,8,54,50};
-    static const char *const label[]={"HULL","SHOT","REACH","CYCLE"};
-    for (int i=0;i<4;i++) {
-        int y=46+i*19;
-        uiText(131,y,112,UI_LABEL,UI_LEFT,label[i]);
-        uiNumber(251,y,53,val[i],UI_VALUE);
-        meter(131,y+11,173,val[i],max[i],ink);
+}
+
+void worksStudy(int race, int item, int kind, int variant) {
+    int key = (((race * 5 + item) * KINDS + kind) * 2 + variant);
+    if (studyKey == key) return;
+    studyKey = key;
+
+    const unsigned char *src;
+    const Uint16 *clut;
+    int width, height;
+    if (item < 3) {
+        const unsigned char *record = fieldForts;
+        for (int i = 0; i < 3 * race + item; i++)
+            record += 2 + ((record[0] << 8) | record[1]);
+        unpackCel(record + 2, celScratch, 32 + 3 * 56 * 48 / 2);
+        clut = celScratch;
+        src = (const unsigned char *)(celScratch + 16);
+        width = 56; height = 48;
+    } else {
+        const unsigned char *record = (const unsigned char *)studioViews +
+            studioViews[chassisIndex(race,kind)*4];
+        unpackCel(record, celScratch, 96 * 80 / 2);
+        clut = unitPalette(race,kind,variant);
+        src = (const unsigned char *)celScratch;
+        width = 96; height = 80;
     }
+
+    Uint16 matte = theme == 0 ? RGB(6,10,10) : theme == 1 ? RGB(8,8,13) : RGB(12,7,11);
+    Uint16 grid = palettes[theme].edge, ink = palettes[theme].trim;
+    /* Frame the smaller installations at inspection scale rather than
+       including all their transparent battlefield padding. */
+    static const struct { int x,y,step; } lens[4]={
+        {7,15,172}, {5,9,194}, {-3,-2,256}, {0,0,396}
+    };
+    int lensId=item<3?item:3, step=lens[lensId].step;
+    for (int y = 0; y < 52; y++) {
+        volatile Uint16 *out = hud + (43 + y) * 512 + 155;
+        int sy=lens[lensId].y+(y*step>>8);
+        int row=sy*width, inside=sy>=0 && sy<height;
+        int fx=lens[lensId].x*256;
+        for (int x=0;x<62;x++,fx+=step) {
+            int sx=fx>>8;
+            Uint16 c=inside && sx>=0 && sx<width ? chassisPixel(clut,src,row+sx) : 0;
+            out[x] = c ? c : ((x % 12 == 0 || y % 12 == 0) ? grid : matte);
+        }
+    }
+    /* Registration marks and diagrams stay within the picture, never the panel. */
+    for (int i = 0; i < 6; i++) {
+        pixel(155 + i, 43, ink); pixel(155, 43 + i, ink);
+        pixel(216 - i, 94, ink); pixel(216, 94 - i, ink);
+    }
+    if (item == 2) {
+        for (int i = 0; i < 9; i++) {
+            pixel(180 + i, 46 + (i < 4 ? 4 - i : i - 4) / 2, ink);
+            pixel(177 + i, 49 + (i < 4 ? 4 - i : i - 4) / 2, ink);
+        }
+    } else if (item == 3) {
+        for (int i = 0; i < 17; i++) {
+            pixel(159 + i, 88 - i / 3, ink);
+            if (i < 7) pixel(176 + i, 83, ink);
+        }
+        for (int i = 0; i < 8; i++) pixel(159 + i, 90, ink);
+    } else if (item == 4) {
+        for (int i = -6; i <= 6; i++) {
+            if (i < -2 || i > 2) {
+                pixel(186 + i, 68, ink);
+                pixel(186, 68 + i, ink);
+            }
+        }
+        pixel(182, 64, ink); pixel(190, 64, ink);
+        pixel(182, 72, ink); pixel(190, 72, ink);
+    }
+}
+
+void comparisonBar(int x, int y, int w, int a, int b, int scale, int lowerBetter) {
+    if (w <= 0) return;
+    int worse = lowerBetter ? b > a : b < a;
+    int oldWidth = 0, newWidth = 0;
+    if (scale > 0) {
+        if (a > scale) a = scale;
+        if (b > scale) b = scale;
+        if (a > 0) oldWidth = a * w / scale;
+        if (b > 0) newWidth = b * w / scale;
+    }
+    Uint16 proposed = worse ? palettes[theme].alert : accent[theme];
+    solid(x, y, w, 5, palettes[theme].edge);
+    solid(x, y + 2, w, 1, palettes[theme].paper);
+    solid(x, y, oldWidth, 2, palettes[theme].muted);
+    solid(x, y + 3, newWidth, 2, proposed);
+    if (worse)
+        for (int i = 3; i < newWidth; i += 4)
+            solid(x + i, y + 3, 1, 1, palettes[theme].edge);
 }
 /* A column bit mask is cheaper than rewriting 1,914 VDP2 words every frame.
    Separate masks preserve overlapping blips when either side moves away. */

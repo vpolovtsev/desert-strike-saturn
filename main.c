@@ -15,7 +15,7 @@ static int race, locale, choice, skirmish, column, row, kind, destination, shoul
 static int node, dock, travel, variant, moving = -1, dirtyLog;
 static int manual, reel, reelPreview;
 static int previousKind, previousVariant;
-static int armoryView;
+static int armoryView, dossierDirty;
 static const char *message = "";
 static unsigned frame,registryStart;
 static int follow,panSpeed;
@@ -23,6 +23,7 @@ static int follow,panSpeed;
 static void change(enum Screen next) {
     screen = next;
     choice = 0;
+    dossierDirty = 1;
     message = "";
     cockpitFaction(race);
     clearText();
@@ -141,6 +142,7 @@ static void selectKind(int delta) {
     message = screen==LOADOUT ? "" : units[race][kind].ability;
 }
 static void control(Uint16 down, Uint16 press) {
+    if (press && (screen==LOADOUT || screen==WORKS)) dossierDirty=1;
     if ((press & (PER_DGT_KL|PER_DGT_KR|PER_DGT_KU|PER_DGT_KD)) &&
         (screen != FIELD || !game.fighting)) playFx(SFX_NAV);
     if (press & PER_DGT_ST) playFx(SFX_CONFIRM);
@@ -176,7 +178,12 @@ static void control(Uint16 down, Uint16 press) {
         else if (press & (PER_DGT_TA | PER_DGT_ST)) {
             if (!portOpen(race, node)) message = "Signal locked / finish prior chapter";
             else if (dock == node) briefing();
-            else { travel = 0; playFx(SFX_JUMP); change(FLIGHT); }
+            else {
+                travel=0;
+                playFx(SFX_JUMP);
+                art(ART_PHASE+race);
+                change(FLIGHT);
+            }
         }
     } else if (screen == FLIGHT) {
         if (++travel >= FLIGHT_FRAMES || (press & PER_DGT_ST)) briefing();
@@ -291,6 +298,7 @@ static void control(Uint16 down, Uint16 press) {
         }
     } else if (screen == WORKS || screen == COMMAND) {
         int n = screen == WORKS ? 5 : 4;
+        if (press & (PER_DGT_KU | PER_DGT_KD)) message="";
         if (press & PER_DGT_KU)
             choice = (choice + n - 1) % n;
         if (press & PER_DGT_KD)
@@ -392,14 +400,25 @@ static void navigation(void) {
     int flying=screen==FLIGHT;
     plotRoute(race,dock,node,flying?travel:-1,frame);
     mast(campaignName[race],flying?"IN TRANSIT":"STAR CHART");
+    if (flying) {
+        static const char *const drive[3][3]={
+            {"Coils primed","Induction transit","Beacon acquired"},
+            {"Gate attuned","Prism transit","Beacon resolved"},
+            {"Throat opens","Veinfold transit","Signal received"}};
+        int beat=travel<24?0:travel<84?1:2;
+        box(7,175,306,45);
+        left(18,182,179,UI_TITLE,dispatches[race][node].call);
+        right(201,183,100,UI_LABEL,drive[race][beat]);
+        cockpitKey(93,198,134,17,"Start / Skip approach");
+        return;
+    }
     box(7,150,306,70);
     left(18,158,190,UI_TITLE,dispatches[race][node].call);
     right(213,159,89,UI_VALUE,logbook.cleared[race]&(1<<node)?"Cleared":!portOpen(race,node)?"Locked":
         sideContract(node)?"Contract":"Story");
-    left(18,172,281,UI_BODY,flying?fleetName[race]:objective[node]);
-    left(18,185,281,UI_LABEL,*message?message:flying?"Engines lit / vector confirmed":reward[node]);
-    if (flying) cockpitKey(93,198,134,17,"Start / Skip approach");
-    else actions(198,"D-pad / Scan","A / Plot course","B / Registry");
+    left(18,172,281,UI_BODY,objective[node]);
+    left(18,185,281,UI_LABEL,*message?message:reward[node]);
+    actions(198,"D-pad / Scan","A / Plot course","B / Registry");
 }
 static void transmission(void) {
     int t=theaterFor(race,node);
@@ -442,51 +461,93 @@ static void armory(void) {
     left(40,23,70,UI_LABEL,"ARMORY / HIRE"); uiNumber(111,23,19,unitCost(race,kind,variant),UI_VALUE);
     right(174,23,95,UI_LABEL,"TREASURY"); uiNumber(274,23,28,game.credits[0],UI_VALUE);
     box(8,39,112,86);box(124,39,188,86);armoryCard(race,kind,variant,armoryView,(frame>>3)&7);
+    if (!dossierDirty) return;
+    dossierDirty=0;
+    const Slot *installed=slotAt(0,column,row);
+    Ratings old=fleetRatings(0,installed?installed->kind:kind,installed?installed->variant:0);
+    Ratings offer=fleetRatings(0,kind,variant);
+    int a[]={old.hull,old.shot,old.reach,old.cycle}, b[]={offer.hull,offer.shot,offer.reach,offer.cycle};
+    static const unsigned char scales[]={32,10,60,50};
+    static const char *const labels[]={"Hull","Shot","Reach","Cycle / ticks"};
+    left(131,44,72,UI_LABEL,"RATINGS");
+    right(209,44,42,UI_LABEL,installed?"IN CELL":"STOCK");
+    right(260,44,44,UI_LABEL,"VIEW");
+    for (int i=0;i<4;i++) {
+        int y=57+16*i;
+        left(131,y,76,UI_BODY,labels[i]);
+        uiNumber(213,y,38,a[i],UI_LABEL);
+        uiNumber(266,y,38,b[i],UI_VALUE);
+        comparisonBar(131,y+9,173,a[i],b[i],scales[i],i==3);
+    }
     box(7,128,306,92);
     left(18,135,284,UI_BODY,variant?kitInfo[race][kind]:units[race][kind].ability);
     left(18,148,284,UI_HINT,counters[race][kind]);
-    left(18,161,284,UI_VALUE,*message?message:"Refit costs 2 plus any increase in chassis price.");
-    left(18,176,284,UI_LABEL,(game.kits&(1<<kind))?"Up/down: standard or specialist":
+    left(18,161,53,UI_LABEL,installed?"IN CELL":"EMPTY");
+    left(73,161,121,UI_BODY,installed?(installed->variant?kitName[race][installed->kind]:
+         units[race][installed->kind].name):"Stock comparison");
+    int fee=refitFee(race,installed,kind,variant);
+    right(197,161,78,UI_LABEL,fee<0?"Hire on field":fee==0?"Installed":"Refit cost");
+    if (fee>0) uiNumber(278,161,24,fee,fee>game.credits[0]?UI_ALERT:UI_VALUE);
+    else right(278,161,24,UI_VALUE,"");
+    left(18,176,284,UI_LABEL,*message?message:(game.kits&(1<<kind))?"Up/down: standard or specialist":
          kind>=3?"Kit locked: clear the gauntlet contract":kind==2?"Kit locked: clear the second contract":"Kit locked: clear the first contract");
     actions(186,"X / Refit cell","A / Equip","B / Return");
     left(18,205,130,UI_HINT,"Left/right browse"); right(150,205,152,UI_HINT,views[armoryView]);
 }
-static void commands(void) {
-    int works=screen==WORKS;
-    mast(works?"Base works":"Command",works?"PROCUREMENT":"WAVE PAUSED");
-    box(16,39,288,178);
+static void procurement(void) {
+    if (!dossierDirty) return;
+    dossierDirty=0;
     static const char *const items[]={"Outer sentry","Inner battery","Requisition relay","Hull mesh","Fire control"};
+    static const char *const note[]={"Restore hull and upgrade the gun.",
+        "Restore hull and upgrade the gun.","More requisition after each wave."};
+    mast("Base works","PROCUREMENT");
+    box(7,37,138,135); box(149,37,164,135); box(7,175,306,45);
+    left(17,46,72,UI_LABEL,"SYSTEM"); right(105,46,29,UI_LABEL,"LV");
+    for (int i=0;i<5;i++) {
+        int y=64+20*i;
+        left(20,y,97,i==choice?UI_VALUE:UI_BODY,items[i]);
+        uiNumber(120,y,13,workRank(0,i),UI_VALUE);
+    }
+    cockpitFocus(12,61+20*choice,128,14);
+    worksStudy(race,choice,kind,variant);
+    int funds=game.credits[0], cost=price(0,choice);
+    int max=workRank(0,choice)==workLimit(choice);
+    left(224,46,53,UI_LABEL,"PRICE");
+    if (max) right(277,46,27,UI_VALUE,"MAX"); else uiNumber(277,46,27,cost,UI_VALUE);
+    left(224,62,53,UI_LABEL,"FUNDS"); uiNumber(277,62,27,funds,UI_VALUE);
+    left(224,78,53,UI_LABEL,max?"":funds>=cost?"LEFT":"SHORT");
+    if (max) right(277,78,27,UI_VALUE,"");
+    else uiNumber(277,78,27,funds>=cost?funds-cost:cost-funds,funds>=cost?UI_VALUE:UI_ALERT);
+    WorkStats quote=workStats(0,choice,kind,variant);
+    static const char *const statName[][3]={{"Hull","Shot","Reach"},{"Wave pay","",""},{"Hull","Cycle / ticks","Shot"}};
+    const char *const *names=statName[choice<2?0:choice==2?1:2];
+    left(156,101,73,UI_LABEL,"EFFECT"); right(223,101,30,UI_LABEL,"NOW"); right(266,101,38,UI_LABEL,max?"AT MAX":"NEXT");
+    for (int i=0;i<3;i++) {
+        int y=116+17*i;
+        left(156,y,70,UI_BODY,names[i]);
+        if (*names[i]) uiNumber(228,y,25,quote.now[i],UI_LABEL);
+        else right(228,y,25,UI_LABEL,"");
+        if (*names[i] && !max) uiNumber(276,y,28,quote.next[i],UI_VALUE);
+        else right(276,y,28,UI_VALUE,*names[i]?"-":"");
+    }
+    left(18,181,196,UI_BODY,*message?message:choice<3?note[choice]:
+         variant?kitName[race][kind]:units[race][kind].name);
+    right(215,181,87,UI_LABEL,choice>=3 && !*message?"Fleetwide sample":"");
+    actions(198,max?"Max rank":cost>funds?"Need funds":"A / Upgrade","B / Deployment",0);
+}
+static void commands(void) {
+    mast("Command",game.fighting?"WAVE PAUSED":"DEPLOYMENT");
+    box(16,39,288,178);
     static const char *const orders[]={"Resume operation","Save checkpoint","Load checkpoint","Return to orbit"};
     static const char *const orderNote[]={
         "Continue with your current formation.","Record this formation and its wave.",
         "Restore the last saved battle.","Leave the operation. Unsaved orders are lost."};
-    if (works) {
-        left(42,47,125,UI_LABEL,"SYSTEM");
-        right(179,47,40,UI_LABEL,"RANK"); right(236,47,54,UI_LABEL,"PRICE");
-        for (int i=0;i<5;i++) {
-            int y=64+17*i;
-            left(42,y,133,i==choice?UI_VALUE:UI_BODY,items[i]);
-            int rank=i<2?game.fort[0][i].level:i==2?game.income[0]:game.tech[0][i-3];
-            uiNumber(183,y,36,rank,UI_VALUE);
-            if (rank<(i<3?3:2)) uiNumber(246,y,44,price(0,i),UI_VALUE);
-            else right(246,y,44,UI_LABEL,"MAX");
-        }
-        cockpitFocus(24,61+17*choice,272,14);
-        left(28,155,40,UI_LABEL,"FUNDS"); uiNumber(69,155,24,game.credits[0],UI_VALUE);
-        left(108,155,79,UI_LABEL,choice<2?"HULL":choice==2?"WAVE INCOME":choice==3?"HULL / RANK":"TICKS / RANK");
-        if (choice<=2) uiNumber(189,155,28,choice<2?game.fort[0][choice].hp:6+2*game.income[0],UI_VALUE);
-        else right(189,155,28,UI_VALUE,choice==3?"+2":"-2");
-        left(231,155,41,UI_LABEL,choice<2?"BOUNTY":"");
-        if (choice<2) uiNumber(272,155,18,2*(choice+1)+2*game.fort[0][choice].level,UI_VALUE);
-        else right(272,155,18,UI_VALUE,"");
-    } else {
-        uiCaption(24,43,272,15,UI_LABEL,"FLIGHT COMMAND");
-        for (int i=0;i<4;i++) cockpitKey(78,61+18*i,164,16,orders[i]);
-        cockpitFocus(70,62+18*choice,180,14);
-        uiCaption(24,142,272,18,UI_BODY,orderNote[choice]);
-    }
+    uiCaption(24,43,272,15,UI_LABEL,"FLIGHT COMMAND");
+    for (int i=0;i<4;i++) cockpitKey(78,61+18*i,164,16,orders[i]);
+    cockpitFocus(70,62+18*choice,180,14);
+    uiCaption(24,142,272,18,UI_BODY,orderNote[choice]);
     uiCaption(24,171,272,18,UI_BODY,message);
-    actions(194,works?"A / Upgrade":"A / Select",works?"B / Deployment":"B / Resume",0);
+    actions(194,"A / Select","B / Resume",0);
 }
 static void flightDeck(void) {
     static const char *const carrierName[]={"Wayline Seven","Corona of Hours","Mother-of-Echoes"};
@@ -529,7 +590,8 @@ static void draw(void) {
         left(26,133,268,UI_LABEL,message);
         cockpitKey(46,149,228,19,dirtyLog?"A / Retry save    Start / Return":"Start / Return to orbit");break;
     }
-    case WORKS: case COMMAND: commands();break;
+    case WORKS: procurement();break;
+    case COMMAND: commands();break;
     }
 }
 int main(void) {

@@ -1,5 +1,6 @@
 #include "chassis_art.h"
 #include "atmosphere.h"
+#include "phase_field.h"
 #define BASE_ART 0x6a000
 #define ROAD_ART 0x76000
 #define FORT_BYTES (32+3*56*48/2)
@@ -91,6 +92,12 @@ const Uint16 accent[] = {RGB(30, 18, 7), RGB(13, 26, 30), RGB(16, 27, 10)};
 int camera;
 static int currentArt = -1;
 static int revealArt, revealHud;
+static unsigned phaseTick, phaseBank;
+/* SGL calls this after transferring its VDP2 scroll registers at VBlank. */
+static volatile unsigned phaseVblank;
+static unsigned phaseSelectedAt;
+static int phasePending;
+static void phaseTransferred(void) { ++phaseVblank; }
 void hideHudForRebuild(void) {
     if (!revealArt && !revealHud) {
         /* NBG0 has one bitmap, not two. Latch it off before the SH-2
@@ -101,16 +108,22 @@ void hideHudForRebuild(void) {
     revealHud=1;
 }
 void art(int id) {
+    int wasPhase=currentArt>=ART_PHASE && currentArt<ART_PHASE+3;
     slScrPosNbg1(0, 0);
     if (id == currentArt)
         return;
     currentArt = id;
+    if (wasPhase) slIntFunction(0);
     /* VDP2 is scanned while the SH-2 writes its bitmap. Hold the cut until
        the matching VDP1 list and complete HUD have reached scanout. */
     slTVOff();
     slSynch();
     revealArt = 1;
     slBitMapNbg1(COL_TYPE_32768,BM_512x256,(void *)VDP2_VRAM_A0);
+    if (wasPhase || (id>=ART_PHASE && id<ART_PHASE+3)) {
+        slBMPaletteNbg1(0);
+        slColRAMOffsetNbg1(0);
+    }
     slPriorityNbg1(1);
     slPrioritySpr0(4);
     slPriorityNbg0(7);
@@ -120,6 +133,16 @@ void art(int id) {
         return;
     }
     if (id==10 || id==11) { orbitPlate(id-10); return; }
+    if (id>=ART_PHASE && id<ART_PHASE+3) {
+        slBitMapNbg1(COL_TYPE_256,BM_512x256,(void *)VDP2_VRAM_A0);
+        phaseMap(id-ART_PHASE,(volatile unsigned short *)VDP2_VRAM_A0);
+        phaseColors(id-ART_PHASE,0,(volatile unsigned short *)VDP2_COLRAM);
+        phaseTick=0;
+        phaseBank=0;
+        phasePending=0;
+        slIntFunction(phaseTransferred);
+        return;
+    }
     if (id>=7) {
         unpackPlate((const unsigned char *)portraitPorts+portraitPorts[id-7],0);
         return;
@@ -131,6 +154,24 @@ void art(int id) {
     unpackPlate((const unsigned char *)vistaPack+vistaPack[id],id!=0);
 }
 void backdropMotion(unsigned frame,int inField) {
+    if (currentArt>=ART_PHASE && currentArt<ART_PHASE+3) {
+        /* Never overwrite a bank until a VBlank has transferred the last
+           selection. If rendering overruns, drop the intermediate palette
+           rather than wait or write a potentially visible bank. */
+        if (phaseTick && phaseTick<=111 &&
+            (!phasePending || phaseVblank!=phaseSelectedAt)) {
+            phaseBank ^= 1;
+            phaseColors(currentArt-ART_PHASE,phaseTick,
+                        (volatile unsigned short *)(VDP2_COLRAM+phaseBank*512));
+            slBMPaletteNbg1(phaseBank);
+            /* Sampling after the call is conservative if interrupted within
+               it: in that case wait for the following transfer instead. */
+            phaseSelectedAt=phaseVblank;
+            phasePending=1;
+        }
+        if (phaseTick<=111) ++phaseTick;
+        return;
+    }
     atmosphere(currentArt,frame,camera,inField);
 }
 void present(void) {

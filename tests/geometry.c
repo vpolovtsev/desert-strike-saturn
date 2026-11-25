@@ -168,6 +168,7 @@ int main(int argc,char **argv) {
             for (int side=0;side<2;side++) clipCase(reverse,sub,side);
     for (int race=0;race<3;race++) {
         Bounds exterior=bounds(),registry=bounds(),chart=bounds();
+        int travelPeak=0;
         for (int scene=0;scene<2;scene++) {
             int frames=scene?CINE_FRAMES:SORTIE_FRAMES;
             for (int t=0;t<frames;t++) {
@@ -188,11 +189,17 @@ int main(int argc,char **argv) {
             if (dock==target) continue;
             for (int t=0;t<=FLIGHT_FRAMES;t++) {
                 reset(); plotRoute(race,dock,target,t,(unsigned)t);
-                Bounds b=checkCommands("chart",race,t,0);
+                Bounds b=checkCommands("chart",race,t,1);
+                int texturedCount=0;
+                for (int i=0;i<commandCount && i<COLLECT_LIMIT;i++)
+                    if ((commands[i].q.CTRL&15)==2) texturedCount++;
+                if (!texturedCount) fail("travel textured hull",race,t,0);
+                if (commandCount>travelPeak) travelPeak=commandCount;
                 aperture("chart",b,race,t,1,318,32,149); merge(&chart,b);
             }
         }
         show("exterior",race,exterior); show("registry",race,registry); show("chart",race,chart);
+        printf("travel race=%d peak_commands=%d budget=%d\n",race,travelPeak,GEOMETRY_MAX_POLYGONS);
     }
     if (failures) fprintf(stderr,"%d geometry failures (%d shown)\n",failures,minimum(printed,60));
     else puts("geometry checks passed");

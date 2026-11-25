@@ -2,6 +2,7 @@
 #define DISPLAY_H
 #include <sgl.h>
 #include "battle.h"
+enum { ART_PHASE=12 };
 extern int camera;
 void hideHudForRebuild(void);
 void art(int id);

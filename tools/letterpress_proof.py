@@ -64,9 +64,11 @@ def opening_frames(run, frame):
 
     v = cv2.VideoCapture(str(run/'display.mov'))
     result = {}
-    for name,before,last_x,prev_label in [('works-sentry','court-deploy',42,8),('pause','court-live',78,84)]:
-        regions = probes(name,[(38,8,176,17,INK[1]),(40,39,240,3,TRIM[1]),
-                              (last_x,61,130,16,INK[1]),(162,194,134,17,INK[1])])
+    for name,before,prev_label in [('works-sentry','court-deploy',8),('pause','court-live',84)]:
+        fittings = ([(20,37,108,3,TRIM[1]),(20,64,95,10,INK[1]),(162,198,134,17,INK[1])]
+                    if name=='works-sentry' else
+                    [(40,39,240,3,TRIM[1]),(78,61,130,16,INK[1]),(162,194,134,17,INK[1])])
+        regions = probes(name,[(38,8,176,17,INK[1]),*fittings])
         prior = probes(before,[(8,7,46,8,MUTED[1]),(prev_label,208,74,13,INK[1])])
         history = deque(maxlen=180)
         while True:
@@ -159,8 +161,9 @@ def verify(run):
                 if bool(mask.all())!=(i==choice): raise ValueError(f'{name}: focus at {edge}, row {i}')
 
     for name,choice in [('works-sentry',0),('works-relay',2),('works-mesh',3)]:
-        mast(name,1,'Base works','PROCUREMENT'); rail(name,1,194,['A / Upgrade','B / Deployment'])
-        focus(name,24,61,272,14,17,5,choice)
+        mast(name,1,'Base works','PROCUREMENT')
+        rail(name,1,198,['Need funds' if choice==3 else 'A / Upgrade','B / Deployment'])
+        focus(name,12,61,128,14,20,5,choice)
     for name,choice in [('pause',0),('saved',1),('leave',3)]:
         mast(name,1,'Command','WAVE PAUSED'); rail(name,1,194,['A / Select','B / Resume'])
         for i,text in enumerate(['Resume operation','Save checkpoint','Load checkpoint','Return to orbit']):
@@ -169,7 +172,7 @@ def verify(run):
     caption('saved',1,(24,171,272,18),'Checkpoint saved')
     caption('debrief',0,(47,60,249,21),'Operation complete','title')
     caption('debrief',0,(46,149,228,19),'Start / Return to orbit')
-    out = ROOT/'build/qa'
+    out = run
     openings = opening_frames(run,frame)
     (out/'letterpress-ink.json').write_text(json.dumps({'run':str(run),'openings':openings,'captions':report},indent=2))
     sheet = Image.new('RGB',(960,448))

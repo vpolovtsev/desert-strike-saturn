@@ -4,7 +4,7 @@
 
 ## Play
 
-Run `play.cmd` from the repository on Windows, or extract `build/Desert-Strike-Black-Iris-Letterpress.zip` and open **`game.cue`** in a Saturn emulator. Keep the ISO and **seven** numbered WAVs alongside it. Opening the ISO alone omits the soundtrack.
+Run `play.cmd` from the repository on Windows, or extract `build/Desert-Strike-Black-Iris-Phaseworks.zip` and open **`game.cue`** in a Saturn emulator. Keep the ISO and **seven** numbered WAVs alongside it. Opening the ISO alone omits the soundtrack.
 
 Press **Start** at the title. **Left/Right** selects a fleet, **Up/Down** switches Campaign / Free Skirmish, **X** toggles that faction's guidance, and **C** restores the last battle checkpoint. In skirmish, shoulders choose the theater; every chassis and kit is available. In campaign, **Start** opens the navigation chart.
 
@@ -46,6 +46,8 @@ The amber transponder in each zone is neutral at the start of every wave. Hold i
 
 The portrait identifies the selected unit. During a wave, the command strip separates the **pan/pause controls** from the **ALLY/FOE** color key; its swatches match the marks under the units. The radar shows both armies, the two command cores and the camera view. Shoulder input takes over from automatic tracking until the next wave.
 
+**Before spending:** Base Works shows the selected installation or chassis, its current and next stats, price, and balance left or short. Defense hull is its actual condition: an upgrade also repairs it. Fleet-wide doctrines preview their effect on the chassis you were inspecting in deployment. In the armory, **IN CELL / VIEW** compares the installed and proposed chassis, including doctrines; **STOCK / VIEW** on an empty cell compares against the candidate's standard pattern. A shorter cooldown is better. The refit fee appears before you press X.
+
 Each side opens with a 16-requisition budget and two pre-purchased formations. The timed breach contract adds a 12-requisition offensive reserve. A formation returns every wave. Clearing a wave pays 6 requisition plus 2 per **Requisition Relay** level. The relay costs 6, 9 and 12 to upgrade.
 
 **Hull Mesh** and **Fire Control** are fleet-wide purchases for the current operation, not permanent campaign bonuses. Each has two ranks costing 6 then 10 requisition. Mesh adds 2 hull per unit per rank. Fire Control shortens each attack cycle by 2 ticks per rank (minimum 6). The armory shows the adjusted hull and firing cycle. Spending early on a doctrine means fewer bodies at the relay.
@@ -61,6 +63,8 @@ Use **Y → Save checkpoint** during deployment or battle. **Load checkpoint** r
 VDP1 draws the flight deck, carrier exterior, escort and breaking Iris rings as real-time polygons. VDP2 supplies orbital plates. All fifteen chassis have eight individually posed 4bpp combat frames and a specialist livery; the first three Meridian machines also have three extra bearings. The armory shows four native 96×80 studies of each sculpt and can switch to the actual field animation. Its views share the battle palettes, so kit markings agree across the armory, portrait and battlefield.
 
 Each carrier has its own interior, exterior, orbital sky and launch sounds. **Wayline Seven** is a Meridian survey carrier: retracting deck jaws, a numbered catapult and a bridge island above twin booms. The Court's **Corona of Hours** suspends its courier inside the Votive Gate; enamel shutters part, and the ship rises through the hollow of a crowned annulus. The Choir's **Mother-of-Echoes** opens a living brood throat. Its shell carries breathing sacs, pale ribs and three trailing fronds. The three departures use native VDP1 geometry rather than film clips.
+
+The star chart marks your destination with a moving vector instrument. Open space between ports plays as a Meridian induction conduit, a Court prism gallery or a living Choir passage. The visual reference is the [classic polar tunnel](https://lodev.org/cgtutor/tunnel.html); the material designs are original. VDP2 cycles a 256-color palette over one indexed map while VDP1 draws the banking ship. **Start** still skips straight to the dispatch.
 
 Copper Mesa has a graded track and exposed sediment; the Gilded Vault has basalt pavers and paired induction traces; Suture Fen has silt banks and flooded shoals. The ground is one continuous surface through both bases. The marks at midfield still describe the same tactical zones. Shoulder pans move geometry, units and texture together without changing their depth order.
 

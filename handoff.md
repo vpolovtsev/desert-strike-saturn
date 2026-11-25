@@ -1,6 +1,6 @@
 # Desert Strike Saturn — The Signal Run: Black Iris
 
-Run `play.cmd`, or extract **`build/Desert-Strike-Black-Iris-Letterpress.zip`** and open **`game.cue`** with its ISO and seven WAVs alongside it. Start → choose fleet → Start opens the chart. Up/Down selects a fully unlocked skirmish. **Z** at the registry replays the fleet's launch and, after campaign victory, the extraction.
+Run `play.cmd`, or extract **`build/Desert-Strike-Black-Iris-Phaseworks.zip`** and open **`game.cue`** with its ISO and seven WAVs alongside it. Start → choose fleet → Start opens the chart. Up/Down selects a fully unlocked skirmish. **Z** at the registry replays the fleet's launch and, after campaign victory, the extraction.
 
 ## Playable state
 
@@ -10,7 +10,16 @@ Run `play.cmd`, or extract **`build/Desert-Strike-Black-Iris-Letterpress.zip`** 
 - Launch and extraction are real-time VDP1 sequences against four VDP2 orbital skies. Three animated shore landmarks, support effects, pulse telemetry, directional Meridian banks and held cells are retained. Original oscillator score *Event Horizon* is CD track 08. No new combat or save fields in this pressing.
 - Battle v3 appends tech and seal counters. The 3,208-byte v2 body is an enforced prefix; valid previous battles get zeroed extension fields. Pilot v2 migrates the old anchorage and preserves clears, kits and manual guidance. Two independent checksummed journals; a corrupt new record does not invalidate an older generation. Prototype v1 battles are still rejected.
 
-## Letterpress pressing
+## Phaseworks pressing
+
+- Chart: two precessing VDP1 gimbals mark the selected planet; its far ring disappears behind the limb. Plotting a course opens a Meridian induction conduit, Court prism vault or Choir vein passage. One native indexed map per flight, a banked 256-color NBG1 palette per tick, and a separately drawn ship and HUD. No movie or new disc asset. Start skips to the dispatch.
+- Base Works illustrates all five upgrade lines with the fleet's buildings or selected chassis. Actual condition → repaired hull, shot, reach, wave pay and fleet doctrine effects share simulation formulas. The armory compares the installed kit (standard stock on empty cells) against the candidate, quotes its cell-specific refit and confirms the installed result. No progression, economy or save-layout change.
+- `tools/scenarios/phaseworks.json` exercised the extracted ZIP on Mednafen (`build/qa/emulator/20261125-004618-726`). `tools/dossier_proof.py` matched all 10,920 compared building pixels across nine installations and 117 transaction fields, including a sentry purchase, an unfunded retry and a three-requisition Interceptor refit. Sheet: `build/qa/phase-dossiers.png`.
+- Lossless movie: both tunnel walls matched the expected RGB555 palette at all 759 probe locations on **111 consecutive frames each** for Union and Court; Choir reached frame 75 before the scripted Start skip. All three returned to their dispatch. Geometry peaks in transit: 91/95/68 submitted VDP1 commands respectively. `tools/phase_proof.py` → `build/qa/phase-motion.json`, `phase-tour.webp`.
+- Final typography tour `build/qa/emulator/20261125-004733-042/letterpress-ink.json`: 105 complete captions centered to one native pixel, no partial menu exposed between the field and Works or Pause. Checkpoint and opening-operation victory still reachable.
+- `dev.cmd test`, `dev.cmd build` and native geometry checks passed. `__bend=0x060BEE64`, **4,508 bytes** below `WORK_AREA`; 18 packed assets and 17 non-overlapping VDP1 ranges. All nine archive entries verified against this build, with seven audio tracks. ZIP SHA-256 `8b2a0ccfe30391411bc9615b3fa1fc81b9e24c3352bfa3a352cf18b77940b77a`. Physical Saturn timing and CRT readability remain open.
+
+## Letterpress pressing (previous)
 
 - Mast titles, station badges, action rails, carrier phases and the result prompt center their visible ink vertically and horizontally. Dialogue and numeric columns retain their reading edges. Command orders now explain the focused action; Base Works labels hull and bounty separately. Live ALLY/FOE swatches match the battlefield marks and no longer look like buttons. No input, combat or journal changes.
 - `tools/scenarios/letterpress.json` drove the extracted disc from a fresh pilot through all three registries, a Court skirmish, a checkpoint save and Meridian's opening campaign victory. `tools/letterpress_proof.py build/qa/emulator/20261124-204322-591` matched all **105 complete captions across 24 screenshots**, with opposing margins at most one native pixel apart. The chart badge's horizontal margins went from 31/5 to **18/18**. Contact sheet and measurements: `build/qa/letterpress-ui.png`, `build/qa/letterpress-ink.json`.

@@ -493,8 +493,106 @@ static void expansionWorksAndGoals(void) {
     game.tick = PULSE_PERIOD - 1; game.fighting = 1; battle();
     assert(game.field[0][0].hp == 20 - PULSE_DAMAGE);
 }
+static void requisitionQuotes(void) {
+    for (int side = 0; side < 2; side++) {
+        newMatch(0, 0);
+        game.credits[side] = 100;
+        for (int item = 0; item < 2; item++) {
+            game.fort[side][item].hp = item ? -3 : 2;
+            WorkStats q = workStats(side, item, 0, 0);
+            assert(q.now[0] == (item ? 0 : 2));
+            assert(q.now[1] == (item ? 0 : workRank(side, item) + item));
+            assert(q.now[2] == (item ? 0 : 30 + 8 * item + 4 * workRank(side, item)));
+            int cost = price(side, item), before = game.credits[side];
+            improve(side, item);
+            WorkStats after = workStats(side, item, 0, 0);
+            assert(game.credits[side] == before - cost);
+            for (int i = 0; i < 3; i++) assert(q.next[i] == after.now[i]);
+            while (workRank(side, item) < workLimit(item)) improve(side, item);
+            game.fort[side][item].hp = -1;
+            q = workStats(side, item, 0, 0);
+            for (int i = 0; i < 3; i++) assert(q.now[i] == 0 && q.next[i] == 0);
+            before = game.credits[side];
+            assert(!strcmp(improve(side, item), "Maximum level"));
+            assert(game.credits[side] == before);
+        }
+        WorkStats relay = workStats(side, 2, 0, 0);
+        assert(relay.now[0] == 6 + 2 * game.income[side]);
+        assert(!relay.now[1] && !relay.now[2] && !relay.next[1] && !relay.next[2]);
+        improve(side, 2);
+        assert(workStats(side, 2, 0, 0).now[0] == relay.next[0]);
+        if (side == 0) {
+            game.count[0] = game.count[1] = 0;
+            int before = game.credits[side];
+            tickWave();
+            assert(game.credits[side] == before + relay.next[0]);
+        }
+    }
+    newMatch(0, 0);
+    game.credits[0] = 100;
+    for (int item = 3; item <= 4; item++) {
+        while (workRank(0, item) < workLimit(item)) {
+            Slot chosen = game.roster[0][0];
+            WorkStats q = workStats(0, item, chosen.kind, chosen.variant);
+            Ratings current = fleetRatings(0, chosen.kind, chosen.variant);
+            assert(q.now[0] == current.hull && q.now[1] == current.cycle && q.now[2] == current.shot);
+            int before = game.credits[0], cost = price(0, item);
+            improve(0, item);
+            Ratings after = fleetRatings(0, chosen.kind, chosen.variant);
+            assert(game.credits[0] == before - cost);
+            assert(q.next[0] == after.hull && q.next[1] == after.cycle && q.next[2] == after.shot);
+            assert(game.field[0][0].hp == after.hull);
+        }
+        WorkStats q = workStats(0, item, 0, 0);
+        for (int i = 0; i < 3; i++) assert(q.next[i] == q.now[i]);
+    }
+    game.tech[0][1] = 20;
+    assert(fleetRatings(0, 0, 0).cycle == 6);
+    assert(workStats(0, 4, 0, 0).now[1] == 6);
+    game.count[0] = game.count[1] = 1;
+    game.field[0][0].position.u = 280;
+    game.field[0][0].position.v = 40;
+    game.field[1][0].position.u = 290;
+    game.field[1][0].position.v = 40;
+    game.field[0][0].kind = game.field[0][0].variant = 0;
+    game.field[0][0].hp = game.field[1][0].hp = 100;
+    game.field[0][0].cooldown = 0;
+    game.field[1][0].cooldown = 100;
+    game.fighting = 1;
+    battle();
+    assert(game.field[0][0].cooldown == 6);
+    newMatch(0, 0);
+    Slot original = game.roster[0][0];
+    int c = original.column, r = original.row;
+    const Slot *from = slotAt(0, c, r);
+    assert(from && refitFee(0, from, original.kind, original.variant) == 0);
+    assert(refitFee(0, 0, 0, 0) == -1);
+    int kind = (original.kind + 1) % KINDS;
+    int fee = refitFee(0, from, kind, 1);
+    assert(fee == 2 + (unitCost(0, kind, 1) > unitCost(0, original.kind, original.variant) ?
+                       unitCost(0, kind, 1) - unitCost(0, original.kind, original.variant) : 0));
+    game.credits[0] = fee - 1;
+    Match saved = game;
+    assert(!strcmp(refit(0, c, r, kind, 1), "Need more requisition"));
+    assert(!memcmp(&saved, &game, sizeof game));
+    game.credits[0] = fee;
+    saved = game;
+    assert(!strcmp(refit(0, c, r, kind, 1), "Chassis refitted"));
+    Match purchased = game;
+    assert(game.credits[0] == 0 && slotAt(0, c, r)->kind == kind && slotAt(0, c, r)->variant == 1);
+    game = saved;
+    assert(refitFee(0, slotAt(0, c, r), kind, 1) == fee);
+    refit(0, c, r, kind, 1);
+    assert(!memcmp(&purchased, &game, sizeof game));
+    game.credits[0] = 0;
+    saved = game;
+    assert(!strcmp(improve(0, 3), "Need more requisition"));
+    assert(!memcmp(&saved, &game, sizeof game));
+}
+
 int main(void) {
     testCampaign();
+    requisitionQuotes();
     expansionCombat();
     expansionWorksAndGoals();
     choirFlagship();
