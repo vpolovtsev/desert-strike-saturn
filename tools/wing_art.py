@@ -8,7 +8,7 @@ import struct
 
 import cv2
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageDraw
 
 import meridian_fleet
 import court_fleet
@@ -18,6 +18,7 @@ from meridian_art import project, rotated
 
 ROOT = Path(__file__).resolve().parents[1]
 W, H = 48, 40
+CANDIDATES = ROOT / "build" / "candidates"
 FRAME = W * H // 2
 SUPERSAMPLE = 3
 ANGLES = (0, 45, -90, -135)
@@ -62,7 +63,7 @@ def fit(scenes, angles, bounds, size=(W,H)):
     return scale,offset
 
 
-def render(scene, angle, placement, size=(W,H)):
+def render(scene, angle, placement, size=(W,H), organic=False):
     """Rasterize triangles with orthographic per-sample depth, not face sorting."""
     ss = SUPERSAMPLE
     scale,offset=placement
@@ -94,9 +95,14 @@ def render(scene, angle, placement, size=(W,H)):
         normals/=np.maximum(np.linalg.norm(normals,axis=1)[:,None],1e-9)
         direct=np.maximum(normals@key,0)[:,None]
         base=np.asarray(color,dtype=float)
+        # Shell is softly modelled; hard surfaces retain a compact, stable
+        # highlight tied to the surface normal rather than the pixel grid.
+        specular = (18., 17., 15.) if organic else (51., 48., 40.)
+        exponent = 10 if organic else 15
         shades=(np.broadcast_to(base,(len(v),3)) if emissive else
-                base*(.42+.72*direct)+np.array((3.,7.,12.))*(1-direct)
-                +np.array((51.,48.,40.))*np.maximum(normals@half,0)[:,None]**15)
+                base*(.48+.63*direct if organic else .42+.72*direct)
+                +np.array((3.,7.,12.))*(1-direct)
+                +np.array(specular)*np.maximum(normals@half,0)[:,None]**exponent)
         xy = (project(v) * scale + offset) * ss
         z = v[:, 0] + v[:, 1] + .84 * v[:, 2]
         for j in range(1, len(v) - 1):
@@ -121,14 +127,18 @@ def render(scene, angle, placement, size=(W,H)):
             pixels = rgba[y0:y1, x0:x1]
             pixels[mask, :3] = np.clip(wa[mask,None]*shades[0]+wb[mask,None]*shades[j]+wc[mask,None]*shades[j+1],0,255)
             pixels[mask, 3] = 255
-    # Short-range contact shading seats overlaid armour, limbs and glass.
-    # Sample the actual surface depth; never draw a black oval in a portrait.
+    # Dark-side contacts only: depth discontinuities between solid surfaces,
+    # never the transparent background. Work at raster sample resolution so
+    # the resulting crease stays attached to the geometry across poses.
     solid=np.isfinite(depth)
-    z=np.where(solid,depth*scale,-10000.)
+    z=np.where(solid,depth*scale,0.)
     occ=np.zeros_like(z)
-    for dx,dy in ((-ss,-ss),(0,-ss),(ss,-ss),(-ss,0)):
-        occ+=np.clip((np.roll(z,(dy,dx),(0,1))-z-1.8)/7,0,1)
-    rgba[:,:,:3]=np.uint8(rgba[:,:,:3]*(1-.09*occ[:,:,None]))
+    for dx,dy in ((ss,ss),(0,ss),(ss,0)):
+        neighbor=np.roll(z,(dy,dx),(0,1))
+        valid=solid & np.roll(solid,(dy,dx),(0,1))
+        occ+=np.where(valid,np.clip((neighbor-z-1.8)/7,0,1),0)
+    occ=np.minimum(occ,1.5)
+    rgba[:,:,:3]=np.uint8(rgba[:,:,:3]*(1-.16*occ[:,:,None]))
     # Half-pixel cool keyline underneath; a bright desert and dark fen
     # must both preserve the silhouette. Not a full-width cartoon border.
     outer=cv2.dilate(solid.astype(np.uint8),np.ones((3,3),np.uint8)).astype(bool)&~solid
@@ -202,6 +212,28 @@ def pack_frames(frames, palette):
     return bytes(packed)
 
 
+def field_cut(chunks, palette_offset):
+    """Describe a common transparent crop and its eventual resident layout."""
+    pixels = np.frombuffer(b"".join(chunks), dtype=np.uint8).reshape(8, H, W // 2)
+    visible = np.empty((8, H, W), dtype=bool)
+    visible[:, :, ::2] = (pixels >> 4) != 0
+    visible[:, :, 1::2] = (pixels & 15) != 0
+    _, ys, xs = np.nonzero(visible)
+    if not len(xs):
+        raise ValueError("empty chassis has no field silhouette")
+    left = int(xs.min()) // 4 * 4
+    right = int(xs.max()) + 1
+    width = (right - left + 7) // 8 * 8
+    while left + width > W:
+        left -= 4
+        width = (right - left + 7) // 8 * 8
+    top = int(ys.min())
+    height = int(ys.max()) + 1 - top
+    frame_step = (width * height // 2 + 7) // 8
+    return struct.pack(">BBBBHH", left, top, width, height,
+                       palette_offset // 8, frame_step), frame_step
+
+
 def quantize(frames):
     """Return one CLUT followed by 4bpp frames; also used by landmarks.py."""
     palette = palette_for(frames)
@@ -262,8 +294,32 @@ def turn_bank(raw):
         start=end
     return result
 
+def comparison_sheet(normal_rows, variant_rows, destination):
+    """Compare decoded pose zero against the approved field banks at 1:1."""
+    atlas = (ROOT / "assets" / "wing-frames.bin").read_bytes()
+    variants = (ROOT / "assets" / "specialist-cluts.bin").read_bytes()
+    offsets = struct.unpack_from(">15I", atlas)
+    sheet = Image.new("RGB", (W * 4 + 16, H * 15 + 20), (65, 72, 78))
+    draw = ImageDraw.Draw(sheet)
+    for x, label in enumerate(("old", "new", "old spec", "new spec")):
+        draw.text((x * W + 4, 2), label, fill=(255, 255, 255))
+    for index, offset in enumerate(offsets):
+        clut = atlas[offset:offset + 32]
+        start, end = struct.unpack_from(">2H", atlas, offset + 32)
+        frame = cel_codec.decode(atlas[offset + start:offset + (end & 0x7fff)],
+                                 FRAME, word_padded=True)
+        images = (decode(frame, clut), normal_rows[index][0],
+                  decode(frame, variants[index * 32:(index + 1) * 32]),
+                  variant_rows[index][0])
+        for x, image in enumerate(images):
+            sheet.paste(image, (x * W + 4, 20 + index * H), image)
+    sheet.save(destination)
+
+
 def main():
     atlas = bytearray(15*4)
+    field_cuts = bytearray()
+    field_bytes = 0
     variants = bytearray()
     turn_records = [[None] * 3 for _ in range(3)]
     normal_rows, variant_rows, turn_rows = [], [], []
@@ -274,8 +330,8 @@ def main():
                 raise ValueError("each chassis must have eight poses")
             angles = ANGLES if race == 0 and kind < 3 else ANGLES[:1]
             scale = fit(scenes, angles, BOUNDS[race][kind])
-            main_frames = [render(scene, 0, scale) for scene in scenes]
-            turns = [[render(scenes[p], angle, scale) for p in TURN_POSES]
+            main_frames = [render(scene, 0, scale, organic=race == 2) for scene in scenes]
+            turns = [[render(scenes[p], angle, scale, organic=race == 2) for p in TURN_POSES]
                      for angle in angles[1:]]
             palette = palette_for(main_frames + [frame for row in turns for frame in row])
             clut = clut_bytes(palette)
@@ -283,6 +339,12 @@ def main():
             packed = pack_frames(main_frames, palette)
             variants.extend(variant)
             chunks = [packed[p*FRAME:(p+1)*FRAME] for p in range(8)]
+            cut, frame_step = field_cut(chunks, field_bytes)
+            field_cuts.extend(cut)
+            field_bytes += 32 + 8 * frame_step * 8
+            print(f"field cut {race}/{kind}: left={cut[0]} top={cut[1]} "
+                  f"width={cut[2]} height={cut[3]} "
+                  f"palette={int.from_bytes(cut[4:6], 'big')} step={frame_step}")
             record=bytearray(clut+bytes(16))
             for p,chunk in enumerate(chunks):
                 stream=cel_codec.encode(chunk); flag=0
@@ -310,15 +372,18 @@ def main():
     if len(turns)!=34560 or len(variants)!=480:
         raise ValueError("unexpected atlas or CLUT size")
     turns=turn_bank(turns[:24*FRAME])+turn_bank(turns[24*FRAME:])
+    CANDIDATES.mkdir(parents=True, exist_ok=True)
     for name, data in (("wing-frames.bin", atlas), ("union-turns.bin", turns),
                        ("specialist-cluts.bin", variants)):
-        (ROOT / "assets" / name).write_bytes(data)
-    qa = ROOT / "build" / "qa"
-    qa.mkdir(parents=True, exist_ok=True)
+        (CANDIDATES / name).write_bytes(data)
+    (CANDIDATES / "field-cuts.bin").write_bytes(field_cuts)
+    print(f"Field resident bytes: {field_bytes}")
+    qa = CANDIDATES
     save_sheet(normal_rows, "wing-frames", qa)
     save_sheet(variant_rows, "wing-specialists", qa)
     save_sheet(turn_rows, "wing-turns", qa)
-    print("Baked 15 chassis, Meridian turns and specialist CLUTs; previews in build/qa")
+    comparison_sheet(normal_rows, variant_rows, qa / "wing-comparison.png")
+    print("Baked 15 chassis, Meridian turns and specialist CLUTs in build/candidates")
 
 
 if __name__ == "__main__":

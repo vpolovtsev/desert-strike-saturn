@@ -301,7 +301,7 @@ void armoryCard(int race, int kind, int variant, int view, int pose) {
     if (view) {
         const unsigned char *p = (const unsigned char *)studioViews +
                                  studioViews[chassisIndex(race,kind)*4+view-1];
-        unpackCel(p,celScratch,sizeof(celScratch));
+        unpackCel(p,celScratch,96*80/2);
         src = (const unsigned char *)celScratch;
     } else {
         src=(const unsigned char *)loadFieldPose(chassisPalette(race,kind),pose);

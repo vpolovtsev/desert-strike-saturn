@@ -497,9 +497,9 @@ static void draw(void) {
     case BRIEF: transmission();break;
     case CINEMA: flightDeck();break;
     case LOADOUT: armory();break;
-    case FIELD: arena(column,row,!game.fighting);effectsDraw();hud();break;
+    case FIELD: arena(column,row,!game.fighting,frame);effectsDraw();hud();break;
     case RESULT: {
-        arena(column,row,0);effectsDraw();int win=outcome()==1;
+        arena(column,row,0,frame);effectsDraw();int win=outcome()==1;
         box(14,54,292,121);cockpitSeal(25,62);
         left(52,66,242,UI_TITLE,win?"Operation complete":outcome()==2?"Mutual destruction":"Operation lost");
         left(26,85,268,UI_LABEL,skirmish?locales[locale]:dispatches[race][node].call);

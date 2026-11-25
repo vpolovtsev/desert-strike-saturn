@@ -175,7 +175,7 @@ def main(run):
     aft,end=word_span(turn_blob,pos,12*960)
     if end!=len(turn_blob): raise ValueError("unexpected trailing direction data")
     turns+=aft
-    expected=np.asarray(Image.open(ROOT/"build/qa/wing-turns.png").convert("RGB"),dtype=np.int16)
+    expected=np.asarray(Image.open(ROOT/"build/candidates/wing-turns.png").convert("RGB"),dtype=np.int16)
     for a in range(3):
         for k in range(3):
             for p in range(4):

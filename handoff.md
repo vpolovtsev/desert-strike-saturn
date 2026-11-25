@@ -1,6 +1,6 @@
 # Desert Strike Saturn — The Signal Run: Black Iris
 
-Run `play.cmd`, or extract **`build/Desert-Strike-Black-Iris-Survey.zip`** and open **`game.cue`** with its ISO and seven WAVs alongside it. Start → choose fleet → Start opens the chart. Up/Down selects a fully unlocked skirmish. **Z** at the registry replays the fleet's launch and, after campaign victory, the extraction.
+Run `play.cmd`, or extract **`build/Desert-Strike-Black-Iris-Foundry.zip`** and open **`game.cue`** with its ISO and seven WAVs alongside it. Start → choose fleet → Start opens the chart. Up/Down selects a fully unlocked skirmish. **Z** at the registry replays the fleet's launch and, after campaign victory, the extraction.
 
 ## Playable state
 
@@ -10,7 +10,14 @@ Run `play.cmd`, or extract **`build/Desert-Strike-Black-Iris-Survey.zip`** and o
 - Launch and extraction are real-time VDP1 sequences against four VDP2 orbital skies. Three animated shore landmarks, support effects, pulse telemetry, directional Meridian banks and held cells are retained. Original oscillator score *Event Horizon* is CD track 08. No new combat or save fields in this pressing.
 - Battle v3 appends tech and seal counters. The 3,208-byte v2 body is an enforced prefix; valid previous battles get zeroed extension fields. Pilot v2 migrates the old anchorage and preserves clears, kits and manual guidance. Two independent checksummed journals; a corrupt new record does not invalidate an older generation. Prototype v1 battles are still rejected.
 
-## Survey pressing
+## Field Foundry pressing
+
+- Nine modeled sentries, batteries and command cores, two working poses and an independently sculpted wreck per building. Three four-pose uplinks carry neutral/ally/foe lenses. Six shore props and three articulated landmarks were rebuilt. All fifteen chassis and their armory studies use revised hard-surface contacts or softer organic shading. Combat, save layouts and controls are unchanged.
+- The initial 40v40 capture queued 80 chassis but displayed just 12.39% of their predicted pixels. Common per-chassis crops now retain every opaque nibble across eight poses, including flipped sprites, while reducing the primary VDP1 bank from 115,680 to 68,512 bytes. Contact shadows use tightly bounded masks rather than scanning full rectangles. Release mirror `build/qa/emulator/20261124-202508-851/formation-raster.json`: 80 on-screen chassis commands; 10,385 of 10,454 predicted visible pixels reached the sampled frame (99.34%). This compares the command list with a lossless movie, not console timing.
+- Release tour `build/qa/emulator/20261124-202332-550`: `build/qa/foundry-field.png` and `foundry-field.json` cover all three theaters. Each of the nine forts matched at least 98.4% of tested visible pixels; the neutral relays and starter unit bodies matched exactly. `foundry-bank.json` matched 166,656 installed bytes, including all 120 primary poses, bearings, livery, props and structures.
+- `build/qa/foundry-states.json`: a real siege on the extracted disc broke Court defenses into their wreck poses. Friendly and hostile captures each matched all 467 visible uplink pixels; Patchwing, Trauma Wing and the specialist flank study matched their packed art. `dev.cmd test` and `dev.cmd build` passed: `__bend=0x060BC304`, **15,612 bytes** below `WORK_AREA`, 18 packed assets, 17 non-overlapping VDP1 ranges. Nine CRC-checked ZIP members including seven CD tracks; SHA-256 `52ec311498c3653a01ff0f8a5010e51f2473150949d7a40218ec029b23732b16`. Physical Saturn timing and CRT readability remain open.
+
+## Survey pressing (previous)
 
 - Nine original field paintings (lane, tactical zone, shore per theater) packed as 27 word-addressable VDP1 panels and nine RGB555 palettes, **24,480 bytes** total. Adjoining slopes sample rows of the same painting. Ground continues past both bases, and the star chart has new planet surfaces, station detail and a dust lane. No combat, input mapping, CD or save-format changes.
 - Projected battlefield vertices and actor painter keys no longer change relative to each other during a pan. The flight renderer crops in source rows, including a sub-row remnant, keeps shared near-plane intersections consistent and frames the exterior, rotating ship and transit between UI panels. `build/qa/geometry-results.txt` covers 21,696 route samples, 1,536 registry poses and 1,038 cinematic ticks. A host pass alone did not catch a malformed corner on the SH2; the captured VDP1 command table is the platform check.

@@ -1,8 +1,9 @@
 """Bake high-resolution native studio views for the fifteen fleet sculpts.
 
-Run from any directory with the project's media requirements installed:
-    python tools/model_studio.py
-The source mesh and rendering stay in tools/wing_art.py and its fleet modules.
+Run python tools/wing_art.py first, then python tools/model_studio.py.
+Both write candidates under build/candidates; studio quantizes against the
+candidate wing CLUTs, never the approved assets. The source mesh and renderer
+live in tools/wing_art.py and its fleet modules.
 """
 from pathlib import Path
 import struct
@@ -22,7 +23,7 @@ STUDIO_BOUNDS = (86, 68)
 
 
 def _base_palettes():
-    data = (ROOT / "assets" / "wing-frames.bin").read_bytes()
+    data = (wing_art.CANDIDATES / "wing-frames.bin").read_bytes()
     offsets = struct.unpack_from(">15I", data)
     palettes = []
     for offset in offsets:
@@ -51,6 +52,32 @@ def _quantized_preview(frame, palette):
     rgb[:, :, 2] = ((colors[indices] >> 10) & 31) * 255 // 31
     return Image.fromarray(rgb), indices != 0
 
+def _comparison(frames, palettes, destination):
+    """Compare each approved and candidate first portrait at native size."""
+    old_atlas = (ROOT / "assets" / "studio-views.bin").read_bytes()
+    old_wings = (ROOT / "assets" / "wing-frames.bin").read_bytes()
+    old_offsets = struct.unpack_from(">60I", old_atlas)
+    wing_offsets = struct.unpack_from(">15I", old_wings)
+    sheet = Image.new("RGB", (SIZE[0] * 2, 15 * (SIZE[1] + 16) + 16),
+                      (65, 72, 78))
+    draw = ImageDraw.Draw(sheet)
+    draw.text((4, 2), "old", fill="white")
+    draw.text((SIZE[0] + 4, 2), "new", fill="white")
+    for index in range(15):
+        view = index * 4
+        end = old_offsets[view + 1]
+        old_frame = cel_codec.decode(old_atlas[old_offsets[view]:end], FRAME_BYTES)
+        old_palette = old_wings[wing_offsets[index]:wing_offsets[index] + 32]
+        for column, (frame, palette) in enumerate(((old_frame, old_palette),
+                                                   (frames[view], palettes[index]))):
+            rgb, solid = _quantized_preview(frame, palette)
+            sheet.paste(rgb, (column * SIZE[0], 16 + index * (SIZE[1] + 16)),
+                        Image.fromarray((solid * 255).astype(np.uint8)))
+        draw.text((4, 16 + index * (SIZE[1] + 16) + SIZE[1]),
+                  f"{index // 5}:{index % 5}", fill="white")
+    sheet.save(destination)
+
+
 
 def main():
     palettes = _base_palettes()
@@ -77,7 +104,8 @@ def main():
                 low, high = projected.min(axis=0), projected.max(axis=0)
                 scale = placement[0]
                 offset = np.array(SIZE, dtype=float) / 2 - (low + high) * (scale / 2)
-                image = wing_art.render(scene, angle, (scale, offset), size=SIZE)
+                image = wing_art.render(scene, angle, (scale, offset), size=SIZE,
+                                        organic=race == 2)
                 frames.append(wing_art.pack_frames([image], colors))
                 labels.append((race, kind, view))
 
@@ -102,9 +130,9 @@ def main():
         if cel_codec.decode(packed[offset:end], FRAME_BYTES) != frames[index]:
             raise ValueError("packed atlas offset/roundtrip validation failed")
 
-    asset = ROOT / "assets" / "studio-views.bin"
+    asset = wing_art.CANDIDATES / "studio-views.bin"
     asset.write_bytes(packed)
-    qa = ROOT / "build" / "qa"
+    qa = wing_art.CANDIDATES
     qa.mkdir(parents=True, exist_ok=True)
     sheet = Image.new("RGB", (5 * 104, 12 * 96), (19, 25, 34))
     draw = ImageDraw.Draw(sheet)
@@ -116,7 +144,8 @@ def main():
         sheet.paste(background, (x, y))
         draw.text((x + 2, y + 81), f"{race}:{kind} view {view}", fill=(174, 188, 194))
     sheet.save(qa / "studio-views.png")
-    print(f"Wrote {asset.relative_to(ROOT)} ({len(packed)} bytes) and build/qa/studio-views.png")
+    _comparison(frames, palettes, qa / "studio-comparison.png")
+    print(f"Wrote {asset.relative_to(ROOT)} ({len(packed)} bytes) and candidate studio preview")
 
 
 if __name__ == "__main__":

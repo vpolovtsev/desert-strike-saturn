@@ -8,6 +8,10 @@ _vistaPack:
 _wingFrames:
     .incbin "assets/wing-frames.bin"
     .align 2
+    .global _fieldCuts
+_fieldCuts:
+    .incbin "assets/field-cuts.bin"
+    .align 2
     .global _specialistCluts
 _specialistCluts:
     .incbin "assets/specialist-cluts.bin"
@@ -16,9 +20,13 @@ _specialistCluts:
 _studioViews:
     .incbin "assets/studio-views.bin"
     .align 2
-    .global _installationSpans
-_installationSpans:
-    .incbin "assets/buildings.spans"
+    .global _fieldForts
+_fieldForts:
+    .incbin "assets/field-forts.lz"
+    .align 2
+    .global _fieldFittings
+_fieldFittings:
+    .incbin "assets/field-fittings.lz"
     .align 2
     .global _roads
 _roads:

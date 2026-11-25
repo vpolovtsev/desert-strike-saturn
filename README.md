@@ -4,7 +4,7 @@
 
 ## Play
 
-Run `play.cmd` from the repository on Windows, or extract `build/Desert-Strike-Black-Iris-Survey.zip` and open **`game.cue`** in a Saturn emulator. Keep the ISO and **seven** numbered WAVs alongside it. Opening the ISO alone omits the soundtrack.
+Run `play.cmd` from the repository on Windows, or extract `build/Desert-Strike-Black-Iris-Foundry.zip` and open **`game.cue`** in a Saturn emulator. Keep the ISO and **seven** numbered WAVs alongside it. Opening the ISO alone omits the soundtrack.
 
 Press **Start** at the title. **Left/Right** selects a fleet, **Up/Down** switches Campaign / Free Skirmish, **X** toggles that faction's guidance, and **C** restores the last battle checkpoint. In skirmish, shoulders choose the theater; every chassis and kit is available. In campaign, **Start** opens the navigation chart.
 
@@ -64,9 +64,11 @@ Each carrier has its own interior, exterior, orbital sky and launch sounds. **Wa
 
 Copper Mesa has a graded track and exposed sediment; the Gilded Vault has basalt pavers and paired induction traces; Suture Fen has silt banks and flooded shoals. The ground is one continuous surface through both bases. The marks at midfield still describe the same tactical zones. Shoulder pans move geometry, units and texture together without changing their depth order.
 
+Sentries, batteries and command cores have two working poses and a separate wreck. Meridian emplacements carry rotating optics and paired coil rails; Court defenses suspend lenses inside open gilt arches; Choir batteries grow twin chimneys under a ribbed hive. A disabled defense stays on the field as broken hardware or shell. The midfield uplink changes its lens and corner lights from amber to friendly teal or hostile red. Ground shadows darken the actual terrain without covering team marks.
+
 The interface follows the commanded fleet, not the theater. Survey brass, Court gilt and Choir shellwork frame the same controls. Original proportional mixed-case text, separate display capitals and right-aligned tabular figures replace the fixed character grid.
 
-Art recipes live under `tools/`. `meridian_fleet.py`, `court_fleet.py` and `choir_fleet.py` pose the chassis; run `wing_art.py` then `model_studio.py` to regenerate the packed field and inspection art. `fleet_orbits.py`, `orbital_art.py` and `shipyard_materials.py` bake the carrier skies and surface materials. `portrait_ports.py`, `sky_objects.py`, `landmarks.py`, `sector_art.py`, `field_ground.py` and `biome_props.py` cover the other environments. The cover illustration uses locally run [Z-Image-Turbo](https://huggingface.co/Tongyi-MAI/Z-Image-Turbo) (Apache-2.0 model). Normal builds use checked-in media and require no models or network.
+Art recipes live under `tools/`. Run `wing_art.py` then `model_studio.py` for the chassis, specialist palettes, field crop table and armory views. `field_forts.py`, `field_fittings.py`, `biome_props.py` and `landmarks.py` generate structures, uplinks, contact masks and shore scenery. These recipes write native previews and candidate banks under `build/candidates/`; promote the corresponding banks together after inspection. The cover illustration uses locally run [Z-Image-Turbo](https://huggingface.co/Tongyi-MAI/Z-Image-Turbo) (Apache-2.0 model). Normal builds use checked-in media and require no models or network.
 
 Original interface and weapon sounds play on SCSP voices beneath seven stereo 44.1 kHz CD tracks.
 
@@ -91,6 +93,8 @@ Keep the repository in `Homebrew/Projects`, the SH-COFF compiler and SGL librari
 Without the local QA harness, use `build.cmd`. From an MSVC developer prompt in `build\`, run `cl /nologo /O2 /std:c11 ..\battle.c ..\campaign.c ..\tests\logbook.c ..\tests\match.c /Fe:match-test.exe`, then `match-test.exe`.
 
 For the 3D geometry regression, from the same `build\` prompt run `cl /nologo /O2 /std:c11 /I..\tests ..\tests\geometry.c ..\campaign.c /Fe:geometry-test.exe`, then `geometry-test.exe`. To compare against the actual Saturn draw list, export `geometry-test.exe --dump 1 0 court.bin` (fleet 0–2; scene 0 launch, 1 extraction), save a Mednafen state during that fleet's launch with **F5**, then run `python ..\tools\vdp1_proof.py path\to\game.mc0 court.bin`. `tools/terrain_proof.py` checks native-pixel motion against `terrain-survey.json` footage recorded with `-VideoCapture`.
+
+Run `python tools/field_proof.py RUN` on a `tools/scenarios/field-foundry.json` capture to compare the visible forts, starter units and uplinks with the shipped palettes and cels. For the 40v40 mirror, record `crowd.json` with `-VideoCapture`, save a Mednafen state with **F5** just after `02-dense-engagement.png`, copy that state to `RUN/02-dense-engagement.mc0` and run `python tools/formation_proof.py RUN`. It checks whether the submitted bodies actually reached the screen, not just whether their commands were queued.
 
 ## Run a development goal
 Open `team.cmd`, type **`/goal`**, press Enter, and enter your objective. GPT-6.2 Astra directs the game, delegates to the project team and verifies playable milestones until the goal is met or it needs a specific human decision or hardware check. To start directly from a shell, use `team.cmd --goal "your objective"`.

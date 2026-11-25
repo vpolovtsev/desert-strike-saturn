@@ -2,6 +2,12 @@
 #include "atmosphere.h"
 #define BASE_ART 0x6a000
 #define ROAD_ART 0x76000
+#define FORT_BYTES (32+3*56*48/2)
+#define RELAY_BYTES (3*32+4*32*32/2)
+#define CONTACT_BYTES (32+5*32*12/2)
+#define RELAY_ART (BASE_ART+9*FORT_BYTES)
+#define CONTACT_ART (RELAY_ART+3*RELAY_BYTES)
+typedef char FieldVramBounds[(CONTACT_ART+CONTACT_BYTES<=ROAD_ART)?1:-1];
 enum { PANEL_WIDTH=40, MAP_FRAME_BYTES=32*56/2, MAP_GROUP_BYTES=32+3*MAP_FRAME_BYTES,
        MAP_BYTES=9*MAP_GROUP_BYTES };
 /* The two gaps straddling effects/ground hold 36 four-bit directional frames.
@@ -15,7 +21,8 @@ typedef char MapVramBounds[(ROAD_ART+MAP_BYTES<=TURN_B)?1:-1];
 #define PROP_BYTES 1376
 extern const Uint16 biomeProps[];
 extern const Uint16 meridianTurns[];
-extern const Uint16 installationSpans[], roads[];
+extern const unsigned char fieldForts[], fieldFittings[];
+extern const Uint16 roads[];
 #define LANDMARK_BASE 0x5c400
 #define LANDMARK_BYTES (32+2*56*64/2)
 extern const Uint16 fieldLandmarks[];
@@ -81,7 +88,6 @@ static void orbitPlate(int race) {
 }
 extern void sectorBackdrop(void);
 const Uint16 accent[] = {RGB(30, 18, 7), RGB(13, 26, 30), RGB(16, 27, 10)};
-static const Uint16 shade[] = {RGB(12, 7, 5), RGB(6, 7, 12), RGB(5, 9, 8)};
 int camera;
 static int currentArt = -1;
 static int revealArt;
@@ -153,16 +159,8 @@ static void tile(int u, int v, int w, int d, int z, Uint16 color, int depth) {
          color, depth);
 }
 
-static void slab(int u, int v, int w, int d, int h, int z, Uint16 top, Uint16 left, Uint16 right,
-                 int depth) {
-    Point a = project(u + w, v, z + h), b = project(u + w, v + d, z + h),
-          c = project(u, v + d, z + h);
-    quad(a, b, project(u + w, v + d, z), project(u + w, v, z), right, depth);
-    quad(b, c, project(u, v + d, z), project(u + w, v + d, z), left, depth);
-    tile(u, v, w, d, z + h, top, depth - 1);
-}
 static int absval(int n) { return n < 0 ? -n : n; }
-Uint16 celScratch[96*80/4];
+Uint16 celScratch[FORT_BYTES/2];
 void unpackCel(const unsigned char *p,Uint16 *dst,int bytes) {
     unsigned char *out=(unsigned char *)dst,*end=out+bytes;
     while (out<end) {
@@ -186,6 +184,10 @@ const Uint16 *loadFieldPose(const Uint16 *record,int pose) {
     expandField(record,pose,celScratch);
     return celScratch;
 }
+static int fieldUnits(const unsigned char *cut,int offset) {
+    return (cut[offset]<<8)|cut[offset+1];
+}
+
 void paintUnits(void) {
     static int resident;
     if (resident) { effectsInit(); return; }
@@ -200,29 +202,38 @@ void paintUnits(void) {
     for (int i = 0; i < 3 * PROP_BYTES / 2; i++) v[i] = *prop++;
     v = (volatile Uint16 *)(SpriteVRAM + SPECIALIST_VRAM);
     for (int i = 0; i < SPECIALIST_BYTES/2; i++) v[i] = specialistCluts[i];
-    v=(volatile Uint16 *)(SpriteVRAM+CHASSIS_VRAM);
     for (int k=0;k<3*KINDS;k++) {
+        const unsigned char *cut=fieldCuts+8*k;
         const Uint16 *record=(const Uint16 *)((const unsigned char *)wingFrames+wingFrames[k]);
+        int stride=fieldUnits(cut,6)*8, rowWords=cut[2]/4;
+        v=(volatile Uint16 *)(SpriteVRAM+CHASSIS_VRAM+fieldUnits(cut,4)*8);
         for (int i=0;i<16;i++) *v++=record[i];
         Uint16 *idle=celScratch+FRAME_BYTES/2;
         expandField(record,0,idle);
-        for (int i=0;i<FRAME_BYTES/2;i++) *v++=idle[i];
-        for (int pose=1; pose<8; pose++) {
-            expandField(record,pose,celScratch);
-            for (int i=0; i<FRAME_BYTES/2; i++) *v++=celScratch[i];
+        for (int pose=0;pose<8;pose++) {
+            const Uint16 *frame=idle;
+            if (pose) {
+                expandField(record,pose,celScratch);
+                frame=celScratch;
+            }
+            frame+=cut[1]*12+cut[0]/4;
+            for (int y=0;y<cut[3];y++,frame+=12)
+                for (int x=0;x<rowWords;x++) *v++=frame[x];
+            for (int i=rowWords*cut[3];i<stride/2;i++) *v++=0;
         }
     }
     v=(volatile Uint16 *)(SpriteVRAM+LANDMARK_BASE);
     for (int i=0;i<3*LANDMARK_BYTES/2;i++) v[i]=fieldLandmarks[i];
     v = (volatile Uint16 *)(SpriteVRAM + BASE_ART);
-    /* Opaque RGB555 words are literals; every low word is a transparent
-       span. Expand directly to its native slot, including every clear pixel. */
-    const Uint16 *src=installationSpans;
-    volatile Uint16 *end=v+9*56*48;
-    while (v<end) {
-        Uint16 word=*src++;
-        if (word&0x8000) *v++=word;
-        else do { *v++=0; } while (--word);
+    const unsigned char *src=fieldForts;
+    for (int record=0;record<13;record++) {
+        int bytes=record<9 ? FORT_BYTES : record<12 ? RELAY_BYTES : CONTACT_BYTES;
+        int packed=(src[0]<<8)|src[1];
+        src+=2;
+        unpackCel(src,celScratch,bytes);
+        src+=packed;
+        for (int i=0;i<bytes/2;i++) *v++=celScratch[i];
+        if (record==8) src=fieldFittings;
     }
     v = (volatile Uint16 *)(SpriteVRAM + ROAD_ART);
     for (int i = 0; i < MAP_BYTES/2; i++)
@@ -243,6 +254,20 @@ static void beam(Point from, Point to, int color, int depth, int size) {
     else { c.u+=size; d.u+=size; }
     quad(a, b, c, d, color, depth);
 }
+/* Ground-only blend layer: all actor sprites sort in front of depth 464. */
+static void contact(Point screen,int shape) {
+    static const unsigned char cuts[5][4]={
+        {4,4,24,6}, {4,3,24,9}, {0,2,32,10}, {0,2,32,9}, {8,5,16,5}
+    };
+    SPRITE sprite={0};
+    sprite.PMOD=0x89;
+    sprite.COLR=CONTACT_ART/8;
+    sprite.SRCA=(CONTACT_ART+32+shape*32*12/2)/8;
+    sprite.SIZE=((cuts[shape][2]/8)<<8)|cuts[shape][3];
+    sprite.XA=screen.u-160-16+cuts[shape][0];
+    sprite.YA=screen.v-112-6+cuts[shape][1];
+    slSetSprite(&sprite,464*65536);
+}
 static void drawVehicle(int s, int i) {
     Vehicle *v = &game.field[s][i];
     Point pos = v->position;
@@ -257,20 +282,26 @@ static void drawVehicle(int s, int i) {
     } else if (v->flash && (race == 1 || (race == 0 && k == 2)))
         beam(pos, v->aim, accent[race], depth - 2, k == 2 ? 2 : 1);
     if (!intersects(p,-25,-38,25,8)) return;
-    tile(pos.u - 5, pos.v - 3, 12, 8, 0, shade[game.locale], 464);
+    static const unsigned char shadow[3][KINDS]={
+        {0,1,2,3,2}, {1,0,0,0,1}, {4,3,0,3,1}
+    };
+    contact(p,shadow[race][k]);
     tile(pos.u - 4, pos.v + 4, 7, 2, 0, s ? RGB(31, 9, 8) : RGB(7, 28, 23), 460);
     if (v->variant)
         tile(pos.u + 3, pos.v + 4, 3, 2, 1, RGB(31, 22, 6), 459);
     int pose = v->flash ? (v->flash >= 4 ? 6 : 7)
                : game.fighting && !v->cooldown ? 1 + ((game.tick >> 2) + i) % 5 : 0;
-    int addr = CHASSIS_VRAM + chassisIndex(race,k)*CHASSIS_BYTES;
+    const unsigned char *cut=fieldCuts+8*chassisIndex(race,k);
+    int addr = CHASSIS_VRAM + fieldUnits(cut,4)*8;
     SPRITE sprite = {0};
     Point facing = heading[v->facing];
     sprite.CTRL = (facing.u - facing.v < 0 || (facing.u == facing.v && s)) ? 0x10 : 0;
     sprite.PMOD = 0x88;
     sprite.COLR = (v->variant ? SPECIALIST_VRAM + chassisIndex(race,k)*32 : addr)/8;
-    sprite.SIZE = (6 << 8) | 40;
-    sprite.SRCA = (addr + 32 + pose*FRAME_BYTES)/8;
+    sprite.SIZE = ((cut[2]/8) << 8) | cut[3];
+    sprite.SRCA = (addr + 32 + pose*fieldUnits(cut,6)*8)/8;
+    sprite.XA = p.u - 160 - 24 + ((sprite.CTRL & 0x10) ? 48-cut[0]-cut[2] : cut[0]);
+    sprite.YA = p.v - 112 - 36 + cut[1];
     if (!race && k < 3) {
         /* Meridian is rendered from the model's actual bearing rather than
            making a head-on advance look like a sideways slide. */
@@ -280,17 +311,18 @@ static void drawVehicle(int s, int i) {
             int addr = a == 2 ? TURN_B : TURN_A + a*12*TURN_BYTES;
             static const unsigned char turnPose[8] = {0,1,1,2,2,1,3,0};
             sprite.SRCA = (addr + (4*k+turnPose[pose])*TURN_BYTES)/8;
+            sprite.SIZE = (6 << 8) | 40;
+            sprite.XA = p.u - 160 - 24;
+            sprite.YA = p.v - 112 - 36;
         }
     }
-    sprite.XA = p.u - 160 - 24;
-    sprite.YA = p.v - 112 - 36;
     if (race == 1 && k > 0 && game.fighting)
         sprite.YA -= 1 + ((game.tick / 9 + i) & 1);
     if (v->flash > 3)
         sprite.XA += (sprite.CTRL & 0x10) ? 1 : -1;
     slSetSprite(&sprite, depth * 65536);
 }
-static void structures(int s) {
+static void structures(int s,unsigned frame) {
     int race = game.race[s];
     for (int t = 0; t < 3; t++) {
         Point p = building(s, t);
@@ -299,22 +331,20 @@ static void structures(int s) {
             continue;
         Defense *d = t < 2 ? &game.fort[s][t] : 0;
         int w = t == 2 ? 22 : 12, depth = depthAt(p), x = p.u - w / 2, y = p.v - w / 2;
-        slab(x, y, w, w, 3, 0, shade[race], RGB(5, 6, 7), RGB(8, 9, 10), depth + 3);
-        if (d && d->hp <= 0) {
-            tile(x + 2, y + 3, 6, 4, 4, RGB(5, 5, 5), depth);
-            continue;
-        }
-        if (!d && game.base[s] <= 0)
-            continue;
+        int dead = d ? d->hp <= 0 : game.base[s] <= 0;
+        int pose = dead ? 2 : d && d->flash ? 1 : (((frame + 11*t + 23*s) >> 5) & 1);
+        int addr = BASE_ART+(race*3+t)*FORT_BYTES;
+        contact(pos,2);
         SPRITE sprite = {0};
         sprite.CTRL = s ? 0x10 : 0;
-        sprite.PMOD = 0xa8;
+        sprite.PMOD = 0x88;
+        sprite.COLR = addr/8;
         sprite.SIZE = (7 << 8) | 48;
-        sprite.SRCA = (BASE_ART + (race * 3 + t) * 56 * 48 * 2) / 8;
+        sprite.SRCA = (addr+32+pose*56*48/2)/8;
         sprite.XA = pos.u - 160 - 28;
         sprite.YA = pos.v - 112 - 44;
         slSetSprite(&sprite, depth * 65536);
-        if (d) {
+        if (d && !dead) {
             for (int n = 0; n < d->level; n++)
                 tile(x + 2 + 3 * n, y + w - 2, 2, 2, 1, accent[race], depth - 4);
             if (d->flash)
@@ -427,12 +457,12 @@ static void basinProp(int u, int side, int loc) {
 
 /* Shore installations are scenery, not targets. Keep the road-side sightline
    clear, including when the camera follows the leading vehicle. */
-static void installation(int u,int loc) {
+static void installation(int u,int loc,unsigned frame) {
     int col=u/PANEL_WIDTH,v=shoreLine(col,u-col*PANEL_WIDTH,2,0);
     Point pos={u,v},p=project(u,v,shoreZ[loc][0][2]);
     if (!intersects(p,-28,-56,27,7)) return;
     int addr=LANDMARK_BASE+loc*LANDMARK_BYTES;
-    int pose=(game.tick>>4)&1;
+    int pose=((frame+(unsigned)u)>>4)&1;
     SPRITE spr={0};
     spr.PMOD=0x88; spr.SIZE=(7<<8)|64;
     spr.SRCA=(addr+32+pose*(56*64/2))/8; spr.COLR=addr/8;
@@ -454,24 +484,27 @@ static void irisGrid(int u) {
         tile(u+scan,3,2,WIDTH-6,1,ink,480);
     }
 }
-static void relay(void) {
-    Point p = relaySite(game.locale);
-    if (!intersects(project(p.u,p.v,0),-34,-24,34,18)) return;
+static void relay(unsigned frame) {
+    Point p = relaySite(game.locale), screen=project(p.u,p.v,0);
+    if (!intersects(screen,-34,-26,34,18)) return;
     int u=p.u, v=p.v, depth=depthAt(p);
     int ink=game.relayOwner==0 ? RGB(5,31,24) : game.relayOwner==1 ? RGB(31,10,8) : RGB(31,23,10);
-    /* Ground transponder: keep the moving beacon above the mast but below
-       nearby units in the depth sort. Four corner markers frame its radius. */
+    int owner=game.relayOwner==0 ? 1 : game.relayOwner==1 ? 2 : 0;
+    int addr=RELAY_ART+game.locale*RELAY_BYTES;
     for (int i=-1;i<=1;i+=2) for (int j=-1;j<=1;j+=2) {
         tile(u+i*16-2,v+j*16,5,1,1,ink,478);
         tile(u+i*16,v+j*16-2,1,5,1,ink,478);
     }
-    slab(u-4,v-4,8,8,3,0,RGB(17,20,19),RGB(7,8,10),RGB(9,11,13),depth);
-    slab(u-1,v-1,2,2,13,2,ink,RGB(9,13,15),RGB(13,16,17),depth-2);
-    int z=17+((game.tick>>3)&1);
-    Point a=project(u,v,z+4), b=project(u+3,v,z), c=project(u,v,z-3), d=project(u-3,v,z);
-    quad(a,b,c,d,ink,depth-6);
+    SPRITE sprite={0};
+    sprite.PMOD=0x88;
+    sprite.COLR=(addr+owner*32)/8;
+    sprite.SRCA=(addr+3*32+((frame/12)&3)*32*32/2)/8;
+    sprite.SIZE=(4<<8)|32;
+    sprite.XA=screen.u-160-16;
+    sprite.YA=screen.v-112-26;
+    slSetSprite(&sprite,depth*65536);
 }
-void arena(int column, int row, int planning) {
+void arena(int column, int row, int planning, unsigned frame) {
     int loc = game.locale;
     slScrPosNbg1((camera-85)*4096,0);
     /* Inverse isometric x/y bounds: all visible ground, even beyond either
@@ -489,8 +522,8 @@ void arena(int column, int row, int planning) {
         if (game.mission==7) irisGrid(u);
         if (++phase==3) phase=0;
     }
-    installation(157,loc); installation(344,loc); installation(518,loc);
-    relay();
+    installation(157,loc,frame); installation(344,loc,frame); installation(518,loc,frame);
+    relay(frame);
     if (planning && camera <= 325) {
         for (int c = 0; c < COLUMNS; c++)
             for (int r = 0; r < ROWS; r++) {
@@ -505,7 +538,7 @@ void arena(int column, int row, int planning) {
         tile(p.u + 6, p.v - 7, 1, 14, 0, ink, 450);
     }
     for (int s = 0; s < 2; s++) {
-        structures(s);
+        structures(s,frame);
         for (int i = 0; i < game.count[s]; i++)
             drawVehicle(s, i);
     }

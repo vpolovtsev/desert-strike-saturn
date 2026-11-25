@@ -7,7 +7,7 @@ void art(int id);
 void backdropMotion(unsigned frame,int inField);
 void present(void);
 void paintUnits(void);
-void arena(int column, int row, int planning);
+void arena(int column, int row, int planning, unsigned frame);
 void panel(int x, int y, int w, int h, int accent);
 void clearText(void);
 void meter(int x, int y, int w, int value, int max, int color);

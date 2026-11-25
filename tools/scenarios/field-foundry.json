@@ -1,0 +1,5 @@
+[
+ {"wait_ms":14000,"key":"START"}, {"key":"DOWN"}, {"key":"START"}, {"wait_ms":650,"capture":"mesa-home"}, {"wait_ms":290,"capture":"mesa-powered"}, {"key":"R"}, {"wait_ms":2000,"capture":"mesa-mid"}, {"key":"R"}, {"wait_ms":2000,"capture":"mesa-enemy"}, {"key":"START"}, {"wait_ms":2300,"capture":"mesa-live"}, {"key":"Y"}, {"key":"UP"}, {"key":"A"},
+ {"key":"RIGHT"}, {"key":"R"}, {"key":"START"}, {"wait_ms":650,"capture":"vault-home"}, {"wait_ms":290,"capture":"vault-powered"}, {"key":"R"}, {"wait_ms":2000,"capture":"vault-mid"}, {"key":"R"}, {"wait_ms":2000,"capture":"vault-enemy"}, {"key":"START"}, {"wait_ms":2300,"capture":"vault-live"}, {"key":"Y"}, {"key":"UP"}, {"key":"A"},
+ {"key":"RIGHT"}, {"key":"R"}, {"key":"START"}, {"wait_ms":650,"capture":"fen-home"}, {"wait_ms":290,"capture":"fen-powered"}, {"key":"R"}, {"wait_ms":2000,"capture":"fen-mid"}, {"key":"R"}, {"wait_ms":2000,"capture":"fen-enemy"}, {"key":"START"}, {"wait_ms":2300,"capture":"fen-live"}
+]

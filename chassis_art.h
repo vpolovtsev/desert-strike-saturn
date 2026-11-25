@@ -1,16 +1,19 @@
 #ifndef CHASSIS_ART_H
 #define CHASSIS_ART_H
 
-/* Packed records expand to one palette and eight resident 48x40 frames. */
+/* Packed records expand to uncropped 48x40 frames for CPU-side consumers. */
 #include "display.h"
 enum { FRAME_BYTES = 48*40/2, CHASSIS_BYTES = 32+8*FRAME_BYTES, CHASSIS_VRAM = 0x40000 };
 enum { SPECIALIST_VRAM = 0x69a20, SPECIALIST_BYTES = 3*KINDS*32 };
 extern const Uint32 wingFrames[];
+/* Per chassis: left, top, width, height, then big-endian palette offset
+   and pose stride, both in eight-byte units. */
+extern const unsigned char fieldCuts[];
 extern const Uint32 studioViews[];
 extern const Uint16 specialistCluts[];
-/* Scratch is only shared across mutually exclusive load-screen/armory work.
+/* Shared by mutually exclusive asset installation and UI expansion.
    Saturn VRAM is word-written; the LZ window is always ordinary work RAM. */
-extern Uint16 celScratch[96*80/4];
+extern Uint16 celScratch[(32+3*56*48/2)/2];
 void unpackCel(const unsigned char *p,Uint16 *dst,int bytes);
 const Uint16 *loadFieldPose(const Uint16 *record,int pose);
 static inline int chassisIndex(int race, int kind) { return race*KINDS + kind; }
