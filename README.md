@@ -4,23 +4,29 @@
 
 ## Play
 
-Run `play.cmd` from the repository on Windows, or extract `build/Desert-Strike-Long-Signal.zip` and open **`game.cue`** in a Saturn emulator. Keep the ISO and **seven** numbered WAVs alongside it. Opening the ISO alone omits the soundtrack.
+Run `play.cmd` from the repository on Windows, or extract `build/Desert-Strike-Prism-Front.zip` and open **`game.cue`** in a Saturn emulator. Keep the ISO and **seven** numbered WAVs alongside it. Opening the ISO alone omits the soundtrack.
 
 Press **Start** at the title. **Left/Right** selects a fleet, **Up/Down** switches Campaign / Free Skirmish, **X** toggles that faction's guidance, and **C** restores the last battle checkpoint. In skirmish, shoulders choose the theater; every chassis and kit is available. In campaign, **Start** opens the navigation chart.
 
 **Z** in the fleet registry replays the selected fleet's own carrier departure. A completed campaign adds the Black Iris escape. **Start** skips each sequence independently.
 
-**Y** at the registry or star chart opens **Long Signal**. Each fleet has its own three-operation expedition: recover two isolated signals, escort a slower courier through two docks, then silence two guarded emitters in order. Each operation ends with extraction. These are direct-control battles on a 1,080-unit corridor; the original 600-unit campaign fields, wave economy and formation controls remain available.
+**Y** at the registry or star chart opens **Prism Front**. Nine direct-control expeditions share the original campaign's units and pilot log, not its wave economy. The flight desk diagrams the current map: blue-gray areas block movement. The same obstacles appear in the field and on the radar. A plotted order navigates a pass; steer manually to choose another branch around an island.
+
+| Fleet | First mission | Second mission | Third mission |
+| --- | --- | --- | --- |
+| Meridian | **Blue Lantern:** bring the wing to each mast and trigger field repair. | **The Water Train:** guide the slow, amber-marked hauler through the aqueduct. It must reach both wells and extraction. | **Aurora Treaty:** flank the broken quarry and destroy the two marked toll guns in order. |
+| Court | **Names in Glass:** keep two living allies on each nave seal together. One voice cannot carry the chorus. | **The Quiet Bell:** fly west from the far shore. Hold each altar in its light, or ward through darkness. | **No Crown:** clear each pair of wardens, then occupy their court. Killing them from afar is not victory. |
+| Choir | **Small Voices:** collect the lost clutch, double back to the home nest, then extract. | **Pale Ferry:** choose channels around reed islands and hunt two moving packs. | **The Second Mouth:** get the lead close to each buried root and trigger rupture. Gunfire alone cannot open it. |
 
 | Expedition control | Order |
 | --- | --- |
 | D-pad | Steer the selected unit along or across the corridor; wingmen maintain formation and fire in range. |
-| B | Take the helm of the next living wingman. You can drive the courier yourself. |
+| B | Take the helm of the next living wingman. You can drive the hauler yourself. |
 | A | Trigger the fleet's local ability: Meridian field repair, Court area shield, or Choir rupture. |
 | C | Plot a course to the marked site. Manual steering overrides it. Each new objective needs a fresh order. |
 | Start / Y | Suspend the sortie. Resume or abandon it without replacing your normal battle checkpoint. |
 
-Clears save separately for each fleet. Recovery grants **+2 opening requisition** in subsequent campaign operations. The convoy grants **+2 income per wave**. The final operation licenses the **Aurora Kite**, **Glass Saint** or **Ember Twins**: the fleet's standard first chassis gains a distinct livery, **+2 hull** and **+1 shot**. Check its hero and action studies in the campaign armory. Replaying a mission does not stack its reward.
+The first clear grants **+2 opening requisition** in future campaign operations; the second grants **+2 income per wave**. The third licenses the **Aurora Kite**, **Glass Saint** or **Ember Twins**: the fleet's standard first chassis gains a new livery, **+2 hull** and **+1 shot**. Replaying does not stack these rewards. Existing expedition ranks and battle checkpoints carry over.
 
 | Fleet and campaign | Chassis and counters |
 | --- | --- |
@@ -56,7 +62,7 @@ The amber transponder in each zone is neutral at the start of every wave. Hold i
 | Start | Deploy, or pause a wave in progress |
 | Y | Open the command menu, including save and load |
 
-The portrait identifies the selected unit. During a wave, the command strip separates the **pan/pause controls** from the **ALLY/FOE** color key; its swatches match the marks under the units. The radar shows both armies, the two command cores and the camera view. Shoulder input takes over from automatic tracking until the next wave.
+The portrait identifies the selected unit. Above each field chassis, **two turquoise rails** mean ally and **one orange dart** means foe. In a same-fleet fight the opponent also wears amber armor, so an overlapping unit can still be identified by its body. A hollow light diamond marks your helm; an amber box marks cargo and crossed sights mark prey or a toll gun. The live radar shows both sides and the camera; gold marks the expedition objective. During wave battles shoulder input takes over from automatic tracking until the next wave.
 
 **Before spending:** Base Works shows the selected installation or chassis, its current and next stats, price, and balance left or short. Defense hull is its actual condition: an upgrade also repairs it. Fleet-wide doctrines preview their effect on the chassis you were inspecting in deployment. In the armory, **IN CELL / VIEW** compares the installed and proposed chassis, including doctrines; **STOCK / VIEW** on an empty cell compares against the candidate's standard pattern. A shorter cooldown is better. The refit fee appears before you press X.
 
@@ -73,6 +79,8 @@ Use **Y → Save checkpoint** during normal deployment or battle. **Load checkpo
 ## Graphics and audio
 
 VDP1 draws the carrier exterior, flight deck, escort and breaking Iris rings as real-time polygons. On the battlefield every chassis has ten sculpted poses: neutral, five movement keys, a brace, a strike, a follow-through and a settle. A unit still strides while reloading if its target moves out of range. The Survey Kite, Anchor Rig and Horizon Array retain those actions from three extra bearings. **C → Z** in the armory cycles four native 96×80 studies and the live sprites; the kit markings and model geometry are the same ones you see in combat.
+
+The transit lanes reserve light and local contrast for moving units. Impassable cutaways use nine original indexed textures: cable trenches, pressure mains, shattered blocks, three kinds of inlaid stone, spawning hollows, reed beds and teeth. `tools/prism_faces.py` bakes all nine materials and five command crests into one resident 4 KiB VDP1 bank. VDP2 applies a signed atmospheric color offset only to the distant bitmap: never to the pixel-art units or lettering.
 
 Meridian rounds, Court lances and Choir spores actually travel between their recorded firing points and targets. The VDP1 turns their textured quads to the shot heading. Hits flash, throw a shockfront, shed a plume and cool to cinders; a fort breach reads larger than a unit loss. `tools/ordnance_art.py` packs nineteen indexed cels and three material palettes into **2,528 bytes**. They are installed once. The Saturn does not draw the texture art at startup or upload new frames during combat.
 
@@ -106,7 +114,7 @@ The first six cues were composed with `tools/score.py`, FluidSynth and S. Christ
 
 Keep the repository in `Homebrew/Projects`, the SH-COFF compiler and SGL libraries in `Homebrew/Compiler`, and Mednafen in `Homebrew/Emulators/mednafen`. Normal builds use the checked-in art and audio. The optional packing and composition scripts are under `tools`. The SGL work-area configuration originates in the local Blank SGL sample.
 
-`dev.cmd test` exercises the original campaign, economy and dense late fights, plus all nine expedition routes under fire with two lead choices, courier loss/protection, ordered emitters and the earned hull/shot bonus. `dev.cmd build` checks high work RAM, packed assets, VDP1 ranges and the mixed-mode disc.
+`dev.cmd test` exercises the original campaign, economy and dense late fights, plus all nine expedition routes under fire with two lead choices, forbidden terrain, split paths, solo chorus failure, dark altar windows, hauler protection, staged kills and the earned hull/shot bonus. `dev.cmd build` checks high work RAM, packed assets, VDP1 ranges and the mixed-mode disc.
 
 Without the local QA harness, use `build.cmd`. From an MSVC developer prompt in `build\`, run `cl /nologo /O2 /std:c11 ..\battle.c ..\tactics.c ..\campaign.c ..\tests\logbook.c ..\tests\expedition_routes.c ..\tests\match.c /Fe:match-test.exe`, then `match-test.exe`.
 
@@ -115,6 +123,8 @@ For the 3D geometry regression, from the same `build\` prompt run `cl /nologo /O
 Run `python tools/field_proof.py RUN` on a `tools/scenarios/field-foundry.json` capture to compare visible forts, starter units and uplinks with the shipped palettes and cels. For a 40v40 mirror, record `tools/scenarios/crowd.json` with `-VideoCapture`, then run `python tools/formation_proof.py RUN`. It checks whether the submitted bodies reached the screen, not just whether their commands were queued.
 
 For the direct-control campaign tour, generate the scenario with `python tools/flight_tour.py all`, run it on the extracted CUE using `tools/emulator.ps1`, then run `python tools/flight_proof.py RUN` with the matching link map. The pilot sends controller input; save-state telemetry is read-only. For effects, record `tools/scenarios/ordnance.json` with an acting seed and `-VideoCapture`; `python tools/ordnance_proof.py RUN1 RUN2 RUN3` compares the installed atlas and submitted commands against the recorded scanout.
+
+`python tools/prism_proof.py TOUR --dense MIRROR --output build/qa/prism` checks the installed atlas, per-mission textured crossings, VDP2 backdrop registers and actual team and role silhouettes. To check every rival uniform, create render-only checkpoints with `qa_acting.py --mirror`, record `tools/scenarios/prism-uniforms.json` with `-VideoCapture` for each, and add `--mirrors MERIDIAN_RUN COURT_RUN CHOIR_RUN`. The proof compares the native movie with both the submitted paint and the chassis's ordinary palette; sheets contain actual game frames. The CPU counts use release SH-2 instructions, not estimates of console frame rate.
 
 ## Run a development goal
 Open `team.cmd`, type **`/goal`**, press Enter, and enter your objective. GPT-6.2 Astra directs the game, delegates to the project team and verifies playable milestones until the goal is met or it needs a specific human decision or hardware check. To start directly from a shell, use `team.cmd --goal "your objective"`.

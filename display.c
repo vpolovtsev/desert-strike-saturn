@@ -9,14 +9,23 @@
 #define CONTACT_BYTES (32+5*32*12/2)
 #define RELAY_ART (BASE_ART+9*FORT_BYTES)
 #define CONTACT_ART (RELAY_ART+3*RELAY_BYTES)
-typedef char FieldVramBounds[(CONTACT_ART+CONTACT_BYTES<=ROAD_ART)?1:-1];
+#define CREST_CLUT 0x75ea0
+#define CREST_ART 0x75ec0
+#define CREST_BYTES (32+5*64)
+typedef char FieldVramBounds[(CONTACT_ART+CONTACT_BYTES<=CREST_CLUT &&
+                              CREST_ART==CREST_CLUT+32 &&
+                              CREST_CLUT+CREST_BYTES==ROAD_ART)?1:-1];
 enum { PANEL_WIDTH=40, MAP_FRAME_BYTES=32*56/2, MAP_GROUP_BYTES=32+3*MAP_FRAME_BYTES,
        MAP_BYTES=9*MAP_GROUP_BYTES };
 /* Cropped bearings occupy the chassis slot and the gap before sector hulls. */
 #define TURN_A 0x61c00
 #define PROP_A 0x68a00
 #define PROP_B 0x7ee00
-typedef char MapVramBounds[(ROAD_ART+MAP_BYTES<=PROP_B)?1:-1];
+#define RIVAL_CLUT_BASE 0x7c000
+#define RIVAL_CLUT_END (RIVAL_CLUT_BASE+3*KINDS*2*32)
+typedef char MapVramBounds[(ROAD_ART+MAP_BYTES<=RIVAL_CLUT_BASE &&
+                            RIVAL_CLUT_BASE%32==0 &&
+                            RIVAL_CLUT_END<=PROP_B)?1:-1];
 #define PROP_BYTES 1376
 extern const unsigned char fieldSheets[];
 extern const Uint32 meridianTurns[];
@@ -114,6 +123,12 @@ void art(int id) {
     slScrPosNbg1(0, 0);
     if (id == currentArt)
         return;
+    if (id>=1 && id<=3) {
+        static const signed char grade[3][3]={{-19,-18,-7},{-15,-13,3},{-18,-8,-9}};
+        slColOffsetAUse(NBG1ON);
+        slColOffsetA(grade[id-1][0],grade[id-1][1],grade[id-1][2]);
+        slColOffsetOn(NBG1ON);
+    } else slColOffsetOff(NBG1ON);
     currentArt = id;
     if (wasPhase) slIntFunction(0);
     /* VDP2 is scanned while the SH-2 writes its bitmap. Hold the cut until
@@ -211,8 +226,13 @@ static void quad(Point a, Point b, Point c, Point d, Uint16 color, int depth) {
 }
 
 static void tile(int u, int v, int w, int d, int z, Uint16 color, int depth) {
-    quad(project(u, v, z), project(u + w, v, z), project(u + w, v + d, z), project(u, v + d, z),
-         color, depth);
+    int x=160+u-v+WIDTH/2-camera;
+    int sum=u+v-WIDTH/2;
+    int y=111+(sum>>1)-(camera>>1)-z;
+    Point a={x,y}, b={x+w,y+((sum+w)>>1)-(sum>>1)};
+    Point c={x+w-d,y+((sum+w+d)>>1)-(sum>>1)};
+    Point e={x-d,y+((sum+d)>>1)-(sum>>1)};
+    quad(a,b,c,e,color,depth);
 }
 
 Uint16 celScratch[FORT_BYTES/2];
@@ -291,14 +311,42 @@ const Uint16 *acePalette(int race) {
     return palettes[race];
 }
 
+static void prismInstall(void);
+
+/* Preserve clear pixels, ink and near-white highlights. The amber ramp is
+   blended with a quarter of the source color so specialist materials retain
+   some of their individual character without losing the rival silhouette. */
+static void installRivalCluts(void) {
+    static const unsigned char red[32]={
+        0,1,3,4,6,7,9,10,12,13,15,16,18,19,21,22,
+        24,25,27,28,30,31,31,31,31,31,31,31,31,31,31,31
+    };
+    volatile Uint16 *dst=(volatile Uint16 *)(SpriteVRAM+RIVAL_CLUT_BASE);
+    for (int race=0;race<3;race++) for (int kind=0;kind<KINDS;kind++)
+        for (int variant=0;variant<2;variant++) {
+            const Uint16 *src=unitPalette(race,kind,variant);
+            for (int i=0;i<16;i++) {
+                Uint16 c=src[i];
+                int r=c&31,g=(c>>5)&31,b=(c>>10)&31;
+                int light=(2*r+5*g+b)>>3;
+                if (i && (c&0x8000) && light>3 && light<28)
+                    c=RGB((3*red[light]+r)>>2,(3*light+g)>>2,
+                          (3*(light>>2)+b)>>2);
+                *dst++=c;
+            }
+        }
+}
+
 void paintUnits(void) {
     static int resident;
     if (resident) { effectsInit(); return; }
     resident = 1;
+    prismInstall();
     const unsigned char *sheet=installSheets(fieldSheets,PROP_A,3,PROP_BYTES);
     sheet=installSheets(sheet,PROP_B,3,PROP_BYTES);
     sheet=installSheets(sheet,LANDMARK_BASE,3,LANDMARK_BYTES);
     installSheets(sheet,ROAD_ART,9,MAP_GROUP_BYTES);
+    installRivalCluts();
     volatile Uint16 *v;
     v = (volatile Uint16 *)(SpriteVRAM + SPECIALIST_VRAM);
     for (int i = 0; i < SPECIALIST_BYTES/2; i++) v[i] = specialistCluts[i];
@@ -363,6 +411,31 @@ static void contact(Point screen,int shape) {
     sprite.YA=screen.v-112-6+cuts[shape][1];
     slSetSprite(&sprite,464*65536);
 }
+/* Crests sort behind every chassis, but in front of ground contacts. */
+static void crest(int index,int x,int y) {
+    SPRITE sprite={0};
+    sprite.PMOD=0x88;
+    sprite.COLR=CREST_CLUT/8;
+    sprite.SRCA=(CREST_ART+64*index)/8;
+    sprite.SIZE=(2<<8)|8;
+    sprite.XA=x-160-8;
+    sprite.YA=y-112;
+    slSetSprite(&sprite,458*65536);
+}
+static void unitMarks(int side,int index,Point p,int top) {
+    int x=p.u, y=p.v-36+top-6;
+    int lead=!side && index==tac.lead;
+    crest(side?1:0,x,y);
+    if (game.mission!=-2) return;
+    if (lead) crest(2,x,y-7);
+    if ((!side && game.race[0]==0 && tac.chapter==1 && index==2) ||
+        (side && tac.stage<2 && tac.chapter==2 && game.race[0]==0 &&
+         index==tac.stage*2) ||
+        (side && tac.stage<2 && tac.chapter==1 && game.race[0]==2 &&
+         (index==tac.stage*2 ||
+          (index==tac.stage*2+1 && game.field[1][tac.stage*2].hp<=0))))
+        crest(side?4:3,x+(lead?16:0),y-7);
+}
 static void drawVehicle(int s, int i) {
     Vehicle *v = &game.field[s][i];
     Point pos = v->position;
@@ -375,7 +448,6 @@ static void drawVehicle(int s, int i) {
         {0,1,2,3,2}, {1,0,0,0,1}, {4,3,0,3,1}
     };
     contact(p,shadow[race][k]);
-    tile(pos.u - 4, pos.v + 4, 7, 2, 0, s ? RGB(31, 9, 8) : RGB(7, 28, 23), 460);
     if (v->variant)
         tile(pos.u + 3, pos.v + 4, 3, 2, 1, RGB(31, 22, 6), 459);
     /* A reloading chassis can still be pursuing a new target. Drive its
@@ -399,14 +471,17 @@ static void drawVehicle(int s, int i) {
     Point facing = heading[v->facing];
     sprite.CTRL = (facing.u - facing.v < 0 || (facing.u == facing.v && s)) ? 0x10 : 0;
     sprite.PMOD = 0x88;
-    sprite.COLR = (!s && k==0 && !v->variant && (game.kits&ACE_LICENSE)
-                   ? ELITE_CLUT_BASE+race*32
-                   : v->variant ? SPECIALIST_VRAM+idx*32 : addr)/8;
+    sprite.COLR = (s && game.race[0]==game.race[1]
+                   ? RIVAL_CLUT_BASE+(idx*2+(v->variant!=0))*32
+                   : !s && k==0 && !v->variant && (game.kits&ACE_LICENSE)
+                     ? ELITE_CLUT_BASE+race*32
+                     : v->variant ? SPECIALIST_VRAM+idx*32 : addr)/8;
     sprite.SIZE = ((cut[2]/8) << 8) | cut[3];
     sprite.SRCA = (addr + 32 + pose*fieldUnits(cut,6)*8)/8;
     sprite.XA = p.u - 160 - 24 + ((sprite.CTRL & 0x10) ? 48-cut[0]-cut[2] : cut[0]);
     sprite.YA = p.v - 112 - 36 + cut[1];
     slSetSprite(&sprite, depth * 65536);
+    unitMarks(s,i,p,cut[1]);
 }
 static void structures(int s,unsigned frame) {
     int race = game.race[s];
@@ -601,81 +676,65 @@ static void tacObjective(unsigned frame) {
         tile(u-18,v+16,36,2,1,RGB(31,31,31),478);
         tile(u-2,v-12,4,24,1,ink,477);
         tile(u-12,v-2,24,4,1,ink,477);
-    } else if (tac.chapter==0) {
-        /* Receiver perimeter, with a moving scan and charge bar. */
+    } else if (game.race[0]==0 && tac.chapter==0) {
+        /* Repair receiver. */
         tile(u-16,v-16,32,2,1,ink,478);
         tile(u-16,v+14,32,2,1,ink,478);
         tile(u-16,v-16,2,32,1,ink,478);
         tile(u+14,v-16,2,32,1,ink,478);
-        tile(u-12+(frame%24),v-12,2,24,1,RGB(24,31,29),477);
-        /* A broad upright receiver face reads above the ground scan at
-           320x224, with a high-contrast crossbar. */
         quad(project(u-9,v,9),project(u+9,v,9),
              project(u+9,v,23),project(u-9,v,23),RGB(6,10,12),depth-2);
         quad(project(u-7,v,15),project(u+7,v,15),
              project(u+7,v,18),project(u-7,v,18),ink,depth-4);
-    } else if (tac.chapter==1) {
-        /* Dock and parallel guidance lanes. */
+    } else if (game.race[0]==0 && tac.chapter==1) {
+        /* Cargo dock. */
         tile(u-20,v-15,40,3,1,ink,478);
         tile(u-20,v+12,40,3,1,ink,478);
-        tile(u+17,v-15,3,30,1,ink,478);
-        tile(u-27,v-6,18,2,1,RGB(27,27,20),478);
-        tile(u-27,v+4,18,2,1,RGB(27,27,20),478);
-        /* Dock gantry: two substantial posts and a bright overhead lintel. */
         quad(project(u-15,v,2),project(u-10,v,2),
              project(u-10,v,28),project(u-15,v,28),ink,depth-2);
         quad(project(u+10,v,2),project(u+15,v,2),
              project(u+15,v,28),project(u+10,v,28),ink,depth-2);
         quad(project(u-15,v,25),project(u+15,v,25),
              project(u+15,v,30),project(u-15,v,30),RGB(31,27,15),depth-3);
+    } else if (game.race[0]==1) {
+        /* Choir ground and altar: open perimeter and a split crystal. */
+        tile(u-18,v-18,36,2,1,ink,478);
+        tile(u-18,v+16,36,2,1,ink,478);
+        tile(u-18,v-16,2,32,1,ink,478);
+        tile(u+16,v-16,2,32,1,ink,478);
+        quad(project(u-10,v,3),project(u-2,v,3),
+             project(u-5,v,23),project(u-7,v,28),ink,depth-2);
+        quad(project(u+2,v,3),project(u+10,v,3),
+             project(u+7,v,28),project(u+5,v,23),ink,depth-2);
+        if (tac.chapter==1) {
+            Uint16 light=(game.tick%240)<120?RGB(31,31,24):RGB(5,8,10);
+            quad(project(u-4,v,19),project(u+4,v,19),
+                 project(u+4,v,23),project(u-4,v,23),light,depth-4);
+        }
+    } else if (game.race[0]==2) {
+        /* Nest / hunting ground / buried root: a low forked organic form. */
+        tile(u-16,v-12,32,2,1,ink,478);
+        tile(u-16,v+10,32,2,1,ink,478);
+        quad(project(u-14,v,2),project(u-5,v,2),
+             project(u-2,v,18),project(u-10,v,10),ink,depth-2);
+        quad(project(u+5,v,2),project(u+14,v,2),
+             project(u+10,v,10),project(u+2,v,18),ink,depth-2);
     } else {
-        /* Emitter bodies are drawn separately at both fixed enemy sites. */
-        ink=(frame&8)?RGB(31,8,4):RGB(22,3,4);
+        /* Ordered emitter target is the marked enemy, not a building. */
+        tile(u-12,v-12,24,2,1,RGB(31,14,7),478);
+        tile(u-12,v+10,24,2,1,RGB(31,14,7),478);
     }
-    /* Upright beacon gives an unambiguous aim point above actors. */
-    quad(project(u-3,v,3),project(u+3,v,3),
-         project(u+3,v, tac.stage==2?38:30),
-         project(u-3,v, tac.stage==2?38:30),ink,depth-3);
+    (void)frame;
+    if (tac.stage==2) {
+        quad(project(u-3,v,3),project(u+3,v,3),
+             project(u+3,v,38),project(u-3,v,38),ink,depth-3);
+    }
     tile(u-10,v+19,20,2,1,RGB(7,7,7),477);
     if (tac.charge>=5 && tac.stage<2)
         tile(u-10,v+19,20*tac.charge/100,2,2,ink,476);
 }
 
-static void tacEmitters(unsigned frame) {
-    if (tac.chapter!=2) return;
-    for (int i=0;i<2;i++) {
-        Point p=game.field[1][i*2].position;
-        Point screen=project(p.u,p.v,0);
-        if (!intersects(screen,-40,-55,40,25)) continue;
-        int cold=i<tac.stage;
-        Uint16 ink=cold?RGB(7,10,12):(frame&8?RGB(31,8,4):RGB(22,3,4));
-        tile(p.u-12,p.v-12,24,24,1,RGB(11,3,5),480);
-        tile(p.u-14,p.v-2,28,4,1,ink,478);
-        tile(p.u-2,p.v-14,4,28,1,ink,478);
-        quad(project(p.u-6,p.v,3),project(p.u+6,p.v,3),
-             project(p.u+3,p.v,cold?12:34),project(p.u-3,p.v,cold?12:34),
-             ink,depthAt(p)-2);
-    }
-}
-
-static void tacTeamMarks(void) {
-    for (int i=0;i<game.count[0];i++) {
-        Vehicle *v=&game.field[0][i];
-        if (v->hp<=0 || (i!=tac.lead && !(tac.chapter==1 && i==2))) continue;
-        Point p=v->position, screen=project(p.u,p.v,0);
-        if (!intersects(screen,-25,-42,25,15)) continue;
-        Uint16 ink=i==tac.lead ? (tac.pulse==0?RGB(31,31,16):RGB(10,25,25))
-                                : RGB(31,20,5);
-        int r=i==tac.lead?10:7;
-        tile(p.u-r,p.v-r,2*r,1,1,ink,457);
-        tile(p.u-r,p.v+r-1,2*r,1,1,ink,457);
-        tile(p.u-r,p.v-r,1,2*r,1,ink,457);
-        tile(p.u+r-1,p.v-r,1,2*r,1,ink,457);
-        if (tac.chapter==1 && i==2)
-            tile(p.u-5,p.v,10,2,24,RGB(31,20,5),depthAt(p)-5);
-    }
-}
-
+#include "prism_land.inc"
 void arena(int column, int row, int planning, unsigned frame) {
     int loc = game.locale;
     slScrPosNbg1((camera-85)*4096,0);
@@ -691,7 +750,7 @@ void arena(int column, int row, int planning, unsigned frame) {
             if (u>=0 && u<(game.mission==-2?TAC_LENGTH:LENGTH) &&
                 ((col+side)&1)==0) basinProp(u,side,loc);
         }
-        terrainDetail(u,loc,phase);
+        if (game.mission!=-2) terrainDetail(u,loc,phase);
         if (game.mission==7) irisGrid(u);
         if (++phase==3) phase=0;
     }
@@ -699,9 +758,8 @@ void arena(int column, int row, int planning, unsigned frame) {
     if (game.mission==-2) {
         installation(705,loc,frame); installation(892,loc,frame);
         installation(1059,loc,frame);
-        tacEmitters(frame);
+        prismGates(frame);
         tacObjective(frame);
-        tacTeamMarks();
     } else {
         relay(frame);
     }

@@ -19,6 +19,7 @@ int depthAt(Point p);
 void portrait(int race, int kind, int variant);
 const Uint16 *acePalette(int race);
 void armoryCard(int race, int kind, int variant, int view, int pose);
+void routeChart(int race, int chapter);
 void radar(void);
 void effectsInit(void);
 void effectsBefore(void);

@@ -22,6 +22,8 @@ two Twin slots expanded to four bodies where applicable. Hull is the ordinary
 rank-two doctrine value, and Court opening shields are normal deployment values.
 Both sides are alive, unstunned and on real battle ticks; Marrow Pods still
 sacrifice themselves. Positions are staged, not a recorded campaign history.
+Use --mirror for matching fleets. This preserves each chassis's legal hull,
+shield and Twin count, but exercises the opposing force's field uniforms.
 Restore starts at midfield with the game's ordinary front-follow camera. The
 scenario waits 14 seconds for boot, presses Start then C, and captures over
 roughly six seconds thereafter; key and screenshot operations add their own
@@ -58,8 +60,8 @@ def image_in(directory: Path) -> Path:
     return images[0]
 
 
-def fixture_source(fleet: int) -> str:
-    races = (fleet, (fleet + 1) % 3)
+def fixture_source(fleet: int, mirror: bool = False) -> str:
+    races = (fleet, fleet if mirror else (fleet + 1) % 3)
     rosters, fields = [], []
     for side, race in enumerate(races):
         slots, vehicles = [], []
@@ -98,14 +100,14 @@ const struct {{ unsigned int body_bytes; Match state; }} acting_fixture = {{ siz
 '''
 
 
-def compile_fixture(directory: Path, fleet: int) -> bytes:
+def compile_fixture(directory: Path, fleet: int, mirror: bool = False) -> bytes:
     config = json.loads((ROOT / "saturn-dev.json").read_text(encoding="utf-8"))
     kit = (ROOT / config["kit"]).resolve()
     compiler = kit / "SH_COFF/sh-coff/bin/sh-coff-gcc.exe"
     objcopy = kit / "SH_COFF/sh-coff/bin/sh-coff-objcopy.exe"
     qa_crowd.require(compiler.is_file() and objcopy.is_file(), f"SH-COFF compiler/objcopy not found under {kit}")
     source, obj, binary = (directory / name for name in ("acting.c", "acting.o", "acting.bin"))
-    source.write_text(fixture_source(fleet), encoding="ascii")
+    source.write_text(fixture_source(fleet,mirror), encoding="ascii")
     subprocess.run([str(compiler), "-m2", "-Os", "-std=gnu99", "-fno-builtin",
                     "-I../..", "-c", source.name, "-o", obj.name], check=True, cwd=directory,
                    env={**os.environ, "PATH": str(compiler.parent) + os.pathsep + os.environ["PATH"]})
@@ -117,7 +119,7 @@ def compile_fixture(directory: Path, fleet: int) -> bytes:
     return section[4:4 + length]
 
 
-def seed(source: Path, destination: Path, target: Path) -> list[dict]:
+def seed(source: Path, destination: Path, target: Path, mirror: bool = False) -> list[dict]:
     image_path, target_image = image_in(source), image_in(target)
     qa_crowd.require(not destination.exists(), f"destination already exists: {destination}")
     qa_crowd.require(source not in destination.parents and target not in destination.parents,
@@ -131,7 +133,7 @@ def seed(source: Path, destination: Path, target: Path) -> list[dict]:
     prepared = []
     with tempfile.TemporaryDirectory(prefix="acting-fixture-", dir=ROOT / "build") as temp:
         for fleet in range(3):
-            fixture = compile_fixture(Path(temp), fleet)
+            fixture = compile_fixture(Path(temp), fleet, mirror)
             qa_crowd.require(len(fixture) == size - 12,
                              f"compiled Match is {len(fixture)} bytes; newest real save body is {size - 12} bytes (save twice with the current game)")
             checksum = 2166136261 ^ version
@@ -154,7 +156,7 @@ def seed(source: Path, destination: Path, target: Path) -> list[dict]:
         # The journals live in internal backup RAM. Leave accessory and
         # SMPC files out; they can carry the source disc's unrelated key.
         (out / target_image.name).write_bytes(changed)
-        reports.append({"fleet": FLEETS[fleet], "opponent": FLEETS[(fleet + 1) % 3],
+        reports.append({"fleet": FLEETS[fleet], "opponent": FLEETS[fleet if mirror else (fleet + 1) % 3],
                         "seed": str(out), "image": target_image.name,
                         "replaced_generation": name, "preserved_generation": slots[1 - newest][0],
                         "serial": next_serial, "match_bytes": len(fixture),
@@ -168,9 +170,10 @@ def main() -> int:
     parser.add_argument("sav_dir", type=Path, help="stopped run with two valid real match generations")
     parser.add_argument("destination", type=Path, help="new parent for three isolated seeds")
     parser.add_argument("--target-sav", type=Path, required=True, help="stopped disposable final-CUE run's sav directory, for its actual .bkr key")
+    parser.add_argument("--mirror", action="store_true", help="use the same fleet for both formations")
     args = parser.parse_args()
     try:
-        reports = seed(args.sav_dir.resolve(), args.destination.resolve(), args.target_sav.resolve())
+        reports = seed(args.sav_dir.resolve(), args.destination.resolve(), args.target_sav.resolve(), args.mirror)
     except (OSError, ValueError, subprocess.CalledProcessError) as exc:
         parser.error(str(exc))
     print(json.dumps(reports, indent=2))

@@ -67,3 +67,7 @@ _fleetOrbits:
     .global _ordnanceAtlas
 _ordnanceAtlas:
     .incbin "assets/ordnance.bin"
+    .align 2
+    .global _prismPlates
+_prismPlates:
+    .incbin "assets/prism-faces.bin"

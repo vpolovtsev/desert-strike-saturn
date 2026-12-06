@@ -13,17 +13,21 @@ static void routeProof(int race, int chapter) {
     /* Isolate navigation/objectives from combat; separate tests exercise volleys. */
     for (int i = 0; i < 6; i++) {
         game.field[1][i].cooldown = 30000;
-        if (chapter != 2 || (i != 0 && i != 2)) game.field[1][i].hp = 0;
+        if (race != 0 || chapter != 2 || (i != 0 && i != 2)) game.field[1][i].hp = 0;
     }
-    if (chapter == 1) {
+    if (race == 0 && chapter == 1) {
         tacStep(0, 0, 1, 0);
         tacStep(0, 0, 1, 0);
         assert(tac.lead == 2);
     }
     for (int ticks = 0; ticks < 8000 && !game.result; ticks++) {
         Point p = game.field[0][tac.lead].position;
-        int du = sign(tac.site.u - p.u), dv = sign(tac.site.v - p.v);
-        tacStep(du, dv, 0, 0);
+        Point order = tacOrderPoint();
+        int du = sign(order.u - p.u), dv = sign(order.v - p.v);
+        int ability = !tac.pulse && tac.stage < 2 &&
+            ((race == 0 && chapter == 0) || (race == 2 && chapter == 2)) &&
+            (p.u - tac.site.u) * (p.u - tac.site.u) + (p.v - tac.site.v) * (p.v - tac.site.v) <= 24 * 24;
+        tacStep(du, dv, 0, ability);
     }
     assert(game.result == 1 && tac.stage == 2 && !game.fighting);
 }
@@ -55,10 +59,10 @@ static void combatProof(void) {
     assert(tacStep(0, 0, 0, 0) == -1);
     assert(game.field[0][0].hp > 0);
 
-    tacStart(2, 2);
+    tacStart(0, 2);
     game.field[0][0].position = game.field[1][2].position;
     int protectedHp = game.field[1][2].hp;
-    tacStep(0, 0, 0, 1);
+    tacStep(0, 0, 0, 0);
     assert(game.field[1][2].hp == protectedHp && tac.stage == 0);
 }
 
@@ -67,9 +71,9 @@ static void escortSupportProof(void) {
         tacStart(race, 1);
         for (int i = 0; i < 3; i++) {
             Vehicle *v = &game.field[0][i];
-            assert(v->hp == fleetRatings(0, v->kind, v->variant).hull + (i == 2 ? 8 : 3));
+            assert(v->hp == fleetRatings(0, v->kind, v->variant).hull + (race == 0 ? (i == 2 ? 8 : 3) : 0));
         }
-        assert(game.field[0][2].shield == (race == 1 ? 6 : 0));
+        assert(game.field[0][2].shield == 0);
     }
     tacStart(2, 1);
     game.count[1] = 0;
@@ -99,22 +103,22 @@ static void formationProof(void) {
     Point lead = game.field[0][0].position;
     Point courier = game.field[0][2].position;
     Point wing = game.field[0][1].position;
-    assert(courier.u - courier.v < lead.u - lead.v - 12);
-    assert(wing.u - wing.v > lead.u - lead.v + 10);
-    assert(courier.u >= lead.u - 13 && courier.u <= lead.u - 11);
+    assert(courier.u - courier.v < lead.u - lead.v - 25);
+    assert(wing.u - wing.v > lead.u - lead.v + 24);
+    assert(courier.u >= lead.u - 18 && courier.u <= lead.u - 16);
     tacStep(0, 0, 1, 0);
     for (int i = 0; i < 60; i++) tacStep(0, 0, 0, 0);
     lead = game.field[0][1].position;
     courier = game.field[0][2].position;
     wing = game.field[0][0].position;
-    assert(courier.u - courier.v < lead.u - lead.v - 12);
-    assert(wing.u - wing.v > lead.u - lead.v + 10);
+    assert(courier.u - courier.v < lead.u - lead.v - 25);
+    assert(wing.u - wing.v > lead.u - lead.v + 24);
     for (int i = 0; i < 3; i++) game.field[0][i].position.u = game.field[0][i].position.v = 0;
     for (int i = 0; i < 60; i++) tacStep(0, 0, 0, 0);
     courier = game.field[0][2].position;
     wing = game.field[0][0].position;
-    assert(courier.u == 0 && courier.v >= 7);
-    assert(wing.v == 0 && wing.u >= 3);
+    assert(courier.u == 0 && courier.v >= 11);
+    assert(wing.v == 0 && wing.u >= 11);
 }
 
 static void copyProof(void) {
@@ -129,6 +133,108 @@ static void copyProof(void) {
     for (int i = 0; i < 80; i++) tacStep(1, i < 20, i == 3, i == 4);
     assert(!memcmp(&game, &expected, sizeof(game)));
     assert(!memcmp(&tac, &expectedTac, sizeof(tac)));
+}
+
+static void missionRules(void) {
+    tacStart(0, 0);
+    game.count[1] = 0;
+    tacStep(0, 0, 0, 1);
+    assert(tac.stage == 0);
+    game.field[0][0].position = tac.site;
+    tacStep(0, 0, 0, 1);
+    assert(tac.stage == 0);
+    tac.pulse = 0;
+    tacStep(0, 0, 0, 1);
+    assert(tac.stage == 1);
+    tacStart(1, 0);
+    game.count[1] = 0;
+    game.field[0][0].position = tac.site;
+    game.field[0][1].hp = game.field[0][2].hp = 0;
+    assert(tacStep(0, 0, 0, 0) == -1);
+    assert(tac.stage == 0 && tac.charge == 0 && !game.fighting);
+    tacStart(1, 0);
+    game.count[1] = 0;
+    tac.stage = 1;
+    game.field[0][1].hp = game.field[0][2].hp = 0;
+    assert(tacStep(0, 0, 0, 0) == -1);
+    tacStart(1, 0);
+    game.count[1] = 0;
+    tac.stage = 2;
+    game.field[0][1].hp = game.field[0][2].hp = 0;
+    assert(tacStep(0, 0, 0, 0) == 0);
+    tacStart(1, 1);
+    assert(game.field[0][0].position.u == 1020 && game.field[0][0].facing == 4);
+    assert(tac.site.u == 710 && tac.site.v == 58);
+    assert(game.field[1][0].position.u == 735 && game.field[1][2].position.u == 385 &&
+           game.field[1][4].position.u == 115);
+    game.count[1] = 0;
+    game.field[0][0].position = tac.site;
+    game.tick = 150;
+    tacStep(0, 0, 0, 0);
+    assert(tac.charge == 0);
+    tacStep(0, 0, 0, 1);
+    assert(tac.charge == 1);
+    tacStart(1, 2);
+    game.field[0][0].position = tac.site;
+    for (int i = 0; i < 6; i++) game.field[1][i].cooldown = 30000;
+    for (int i = 0; i < 3; i++) game.field[0][i].cooldown = 30000;
+    game.field[1][2].hp = game.field[1][3].hp = 0;
+    for (int i = 0; i < 70; i++) tacStep(0, 0, 0, 0);
+    assert(tac.stage == 0);
+    assert(game.field[1][0].hp > 0 && game.field[1][1].hp > 0);
+    tacStart(2, 0);
+    game.count[1] = 0;
+    game.field[0][0].position = tac.site;
+    for (int i = 0; i < 60; i++) tacStep(0, 0, 0, 0);
+    assert(tac.stage == 1 && tac.site.u < 200);
+    tacStart(2, 1);
+    for (int i = 0; i < 6; i++) game.field[1][i].cooldown = 30000;
+    game.field[1][2].hp = game.field[1][3].hp = 0;
+    tacStep(0, 0, 0, 0);
+    assert(tac.stage == 0);
+    tacStart(2, 2);
+    game.count[1] = 0;
+    tacStep(0, 0, 0, 1);
+    assert(tac.stage == 0);
+    game.field[0][0].position = tac.site;
+    tac.pulse = 0;
+    tacStep(0, 0, 0, 1);
+    assert(tac.stage == 1);
+    for (int race = 0; race < 3; race++) for (int chapter = 0; chapter < 3; chapter++)
+        for (int gate = 0; gate < 2; gate++) for (int reverse = 0; reverse < 2; reverse++) {
+            const TacGate *g = &tacGates[race][chapter][gate];
+            for (int branch = 0; branch < (g->split ? 2 : 1); branch++) {
+                int start = reverse ? g->u1 + 1 : g->u0 - 1;
+                int end = reverse ? g->u0 - 1 : g->u1 + 1;
+                int blocked = g->split ? g->lo : (g->lo ? g->lo - 1 : g->hi + 1);
+                tacStart(race, chapter);
+                game.count[1] = 0;
+                game.field[0][0].position.u = start;
+                game.field[0][0].position.v = blocked;
+                tacStep(reverse ? -1 : 1, 0, 0, 0);
+                assert(game.field[0][0].position.u == start);
+                game.field[0][0].position.v = g->split ?
+                    (branch ? WIDTH - 1 : 0) : (g->lo + g->hi) / 2;
+                for (int i = 0; i < 500 && game.field[0][0].position.u != end; i++) {
+                    Point from = game.field[0][0].position, order;
+                    tac.site.u = end;
+                    tac.site.v = from.v;
+                    order = tacOrderPoint();
+                    if (g->split) assert(branch ? order.v > g->hi : order.v < g->lo);
+                    tacStep(sign(order.u - from.u), sign(order.v - from.v), 0, 0);
+                }
+                assert(game.field[0][0].position.u == end);
+                if (g->split) {
+                    game.field[0][0].position.u = start;
+                    game.field[0][0].position.v = branch ? WIDTH - 1 : 0;
+                    tac.site.u = (g->u0 + g->u1) / 2;
+                    tac.site.v = branch ? WIDTH - 1 : 0;
+                    assert(tacOrderPoint().v == tac.site.v);
+                    tac.site.v = (g->lo + g->hi) / 2;
+                    assert(tacOrderPoint().v == (branch ? g->hi + 1 : g->lo - 1));
+                }
+            }
+        }
 }
 
 static void aceProof(void) {
@@ -167,8 +273,9 @@ static RouteResult liveRoute(int race, int chapter, int switchStart, int useSkil
     priorStage = tac.stage;
     for (int tick = 1; tick <= 10000 && !game.result; tick++) {
         Vehicle *lead = &game.field[0][tac.lead];
-        int du = sign(tac.site.u - lead->position.u);
-        int dv = sign(tac.site.v - lead->position.v);
+        Point order = tacOrderPoint();
+        int du = sign(order.u - lead->position.u);
+        int dv = sign(order.v - lead->position.v);
         int threatened = 0, damaged = 0, skill, change = switchStart && tick <= 2;
         for (int i = 0; i < game.count[1]; i++) {
             Vehicle *enemy = &game.field[1][i];
@@ -182,10 +289,14 @@ static RouteResult liveRoute(int race, int chapter, int switchStart, int useSkil
             int v = ally->position.v - lead->position.v;
             if (ally->hp > 0 && u * u + v * v <= 55 * 55 &&
                 ally->hp < fleetRatings(0, ally->kind, ally->variant).hull +
-                    (chapter == 1 ? (i == 2 ? 8 : 3) : 0))
+                    (race == 0 && chapter == 1 ? (i == 2 ? 8 : 3) : 0))
                 damaged = 1;
         }
-        skill = useSkill && !tac.pulse && threatened && (race != 0 || damaged);
+        skill = useSkill && !tac.pulse &&
+            ((threatened && (race != 0 || damaged)) ||
+             (tac.stage < 2 && ((race == 0 && chapter == 0) || (race == 2 && chapter == 2)) &&
+              (lead->position.u - tac.site.u) * (lead->position.u - tac.site.u) +
+              (lead->position.v - tac.site.v) * (lead->position.v - tac.site.v) <= 24 * 24));
         if (change) du = dv = 0;
         tacStep(du, dv, change, skill);
         if (skill) r.skills++;
@@ -217,7 +328,7 @@ static void liveRoutes(void) {
                race, chapter, normal.result != switched.result, switched.ticks - normal.ticks);
         if (normal.result != 1) failures++;
         if (switched.result != 1) failures++;
-        if (chapter == 1) {
+        if (race == 0 && chapter == 1) {
             RouteResult noSkill = liveRoute(race, chapter, 0, 0);
             RouteResult courier = liveRoute(race, chapter, 1, 0);
             if (noSkill.result != 1) failures++;
@@ -235,6 +346,7 @@ void testTactics(void) {
     escortSupportProof();
     formationProof();
     copyProof();
+    missionRules();
     aceProof();
     liveRoutes();
 }

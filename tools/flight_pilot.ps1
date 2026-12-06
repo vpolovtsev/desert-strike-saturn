@@ -3,7 +3,7 @@
 function Invoke-Flight([string]$id) {
     if ($id -notmatch '^r([012])-c([012])$') { throw "Invalid flight $id" }
     $fleet=[int]$Matches[1]; $chapter=[int]$Matches[2]
-    $previousStage=-1; $previousLead=-1; $engaged=$false
+    $previousStage=-1; $previousLead=-1; $engaged=$false; $gate=$false
     $rec=Join-Path $run "$id.jsonl"; $probe=Join-Path $Project 'tools/flight_probe.py'
     # Packaged proof can ship its matching map beside the CUE, even after a rebuild.
     $linkMap=[IO.Path]::ChangeExtension($Cue,'map')
@@ -24,11 +24,13 @@ function Invoke-Flight([string]$id) {
             if ($p.tac_stage -ne $previousStage) { Save-Frame ("$id-site"+$p.tac_stage) }
             Press-Key 'C'; $previousStage=$p.tac_stage; $previousLead=$p.lead
         }
-        if ($p.nearby -and !$p.pulse) { Press-Key 'A' }
+        if (!$gate -and $p.at_gate) { Save-State "$id-gate"; Save-Frame "$id-gate"; $gate=$true }
+        if (!$p.pulse -and ($p.nearby -or $p.at_site)) { Press-Key 'A' }
         if ($p.nearby -and !$engaged) { Save-Frame "$id-contact"; $engaged=$true }
         # Short pushes near the next engagement leave time to use an ability.
         $span=[Math]::Abs($p.site.u-$p.ship.u)
-        if ($span -gt 180) { Press-Key 'FAST' 700 } else { Press-Key 'FAST' 380 }
+        if (!$gate) { Press-Key 'FAST' 320 }
+        elseif ($span -gt 180) { Press-Key 'FAST' 700 } else { Press-Key 'FAST' 380 }
     }
     throw "Flight did not reach extraction: $id; inspect $rec"
 }

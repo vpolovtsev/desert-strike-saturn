@@ -13,6 +13,7 @@ static int panels, portraitKey = -1, theme;
 static volatile Uint16 *const hud = (volatile Uint16 *)VDP2_VRAM_B0;
 static int radarFresh, cardPose = -1, sealX = -1, sealY = -1;
 static int fieldKeysDrawn, focusX, focusY, focusW, focusH, studyKey = -1;
+static int chartKey = -1;
 
 typedef struct { Uint16 paper, edge, trim, ink, muted, alert; } CockpitPalette;
 static const CockpitPalette palettes[3] = {
@@ -274,6 +275,7 @@ void clearText(void) {
     sealX = sealY = -1;
     fieldKeysDrawn = 0;
     focusW = 0;
+    chartKey = -1;
     uiTypeReset();
     slBitMapNbg0(COL_TYPE_32768, BM_512x256, (void *)VDP2_VRAM_B0);
     solid(0, 0, 320, 224, 0);
@@ -435,14 +437,70 @@ void comparisonBar(int x, int y, int w, int a, int b, int scale, int lowerBetter
         for (int i = 3; i < newWidth; i += 4)
             solid(x + i, y + 3, 1, 1, palettes[theme].edge);
 }
+/* Sample the same inclusive gate bounds used by tactical movement. */
+static int gateBlocked(const TacGate *g, int u, int v) {
+    return u >= g->u0 && u <= g->u1 &&
+        (g->split ? (v >= g->lo && v <= g->hi) :
+                    (v < g->lo || v > g->hi));
+}
+
+void routeChart(int race, int chapter) {
+    if (race < 0 || race >= 3 || chapter < 0 || chapter >= 3) return;
+    int key = race * 3 + chapter;
+    if (chartKey == key) return;
+    chartKey = key;
+    const TacGate *g = tacGates[race][chapter];
+    /* Plate x218..303, y41..77; map interior x220..301, y43..75. */
+    for (int y=41; y<=77; y++) for (int x=218; x<=303; x++) {
+        Uint16 color;
+        if (x==218 || x==303 || y==41 || y==77)
+            color=RGB(9,18,18);
+        else if (x==219 || x==302 || y==42 || y==76)
+            color=RGB(4,11,12);
+        else {
+            int u=(x-220)*1079/81, v=(y-43)*79/32;
+            int blocked=gateBlocked(&g[0],u,v) || gateBlocked(&g[1],u,v);
+            color=blocked ? RGB(8,15,17) :
+                (((x-220)%10==0 || (y-43)%8==0) ? RGB(5,11,12) : RGB(2,7,8));
+            /* Start and exit remain distinct even on a dark shoulder. */
+            int westbound=race==1 && chapter==1;
+            int start=westbound?298:223, exit=westbound?223:298;
+            if (y>=57 && y<=59 && x>=start-1 && x<=start+1)
+                color=RGB(10,27,22);
+            if (y>=57 && y<=59 && x>=exit-1 && x<=exit+1)
+                color=RGB(29,23,9);
+        }
+        pixel(x,y,color);
+    }
+}
+
 /* A column bit mask is cheaper than rewriting 1,914 VDP2 words every frame.
    Separate masks preserve overlapping blips when either side moves away. */
 void radar(void) {
     enum { W=66, H=29 };
-    static Uint32 last[3][W];
+    static Uint32 last[4][W], terrain[W];
+    static int terrainKey=-2;
     Uint32 mask[2][W] = {{0}};
     int expedition=game.mission==-2, length=expedition?TAC_LENGTH:LENGTH;
+    int key=expedition ? game.race[0]*3+tac.chapter : -1;
     int left=(camera-82)*W/length, right=(camera+82)*W/length;
+    if (key!=terrainKey) {
+        terrainKey=key;
+        for (int x=0;x<W;x++) {
+            Uint32 bits=0;
+            if (expedition) {
+                const TacGate *g=tacGates[game.race[0]][tac.chapter];
+                int u=x*1079/(W-1);
+                for (int y=0;y<H;y++) {
+                    int v=y*79/(H-1);
+                    if (gateBlocked(&g[0],u,v) || gateBlocked(&g[1],u,v))
+                        bits|=1u<<y;
+                }
+            }
+            terrain[x]=bits;
+        }
+        radarFresh=1;
+    }
     if (left<0) left=0;
     if (right>=W) right=W-1;
     for (int s=0;s<2;s++) {
@@ -451,9 +509,11 @@ void radar(void) {
         for (int i=0;i<game.count[s];i++) {
             Vehicle *v=&game.field[s][i];
             if (v->hp<=0) continue;
-            int x=v->position.u*(W-2)/length, y=v->position.v*(H-2)/WIDTH;
-            if (x<0) x=0; else if (x>W-2) x=W-2;
-            if (y<0) y=0; else if (y>H-2) y=H-2;
+            int u=v->position.u, lane=v->position.v;
+            if (u<0) u=0; else if (u>length) u=length;
+            if (lane<0) lane=0; else if (lane>WIDTH) lane=WIDTH;
+            /* Exact floor scales over u=0..1080/600 and lane=0..80. */
+            int x=(u*(expedition?3884:6991))>>16, y=(lane*22119)>>16;
             Uint32 bits=3u<<y;
             mask[s][x]|=bits; mask[s][x+1]|=bits;
         }
@@ -464,12 +524,15 @@ void radar(void) {
     for (int x=0;x<W;x++) {
         Uint32 a=mask[0][x], b=mask[1][x];
         Uint32 view=(x==left || x==right) ? all : x>left && x<right ? (1u<<(H-1))|1u : 0;
-        if (x>=targetX && x<=targetX+2) view |= targetY;
-        Uint32 dirty=radarFresh ? all : (a^last[0][x])|(b^last[1][x])|(view^last[2][x]);
-        last[0][x]=a; last[1][x]=b; last[2][x]=view;
-        for (int y=0;dirty;y++,dirty>>=1,a>>=1,b>>=1,view>>=1) if (dirty & 1u) {
+        Uint32 target=(x>=targetX && x<=targetX+2) ? targetY : 0;
+        Uint32 dirty=radarFresh ? all : (a^last[0][x])|(b^last[1][x])|
+            (view^last[2][x])|(target^last[3][x]);
+        Uint32 ground=terrain[x];
+        last[0][x]=a; last[1][x]=b; last[2][x]=view; last[3][x]=target;
+        for (int y=0;dirty;y++,dirty>>=1,a>>=1,b>>=1,view>>=1,target>>=1,ground>>=1) if (dirty & 1u) {
             hud[(170+y)*512+247+x]=(b&1)?RGB(31,9,6):(a&1)?RGB(9,29,21):
-                (view&1)?RGB(18,23,19):(!(x&7) || y%7==0)?RGB(4,10,10):RGB(2,7,7);
+                (target&1)?RGB(31,23,6):(view&1)?RGB(18,23,19):
+                (ground&1)?RGB(6,13,16):(!(x&7) || y%7==0)?RGB(4,10,10):RGB(2,7,7);
         }
     }
     radarFresh=0;

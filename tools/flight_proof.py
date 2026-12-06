@@ -72,8 +72,12 @@ def flight_logs(run):
             if not moving:
                 raise ValueError(f'{path}: no ship movement observed')
             final=rows[-1]
-            if final['result'] != 1 or max(r['ship']['u'] for r in rows)<=900:
-                raise ValueError(f'{path}: no victory beyond the classic 600-unit boundary')
+            west=(race,chapter)==(1,1)
+            reached=final['ship']['u']<150 if west else final['ship']['u']>900
+            if final['result']!=1 or not reached:
+                raise ValueError(f'{path}: wrong extraction or result')
+            if (race,chapter)==(2,0) and not any(r['tac_stage']==1 and r['site']['u']<150 for r in rows):
+                raise ValueError(f'{path}: brood never received the homeward order')
             reports.append({'race':race,'chapter':chapter,'samples':len(rows),
                             'stages':sorted(stages),'moving_positions':len({(r['ship']['u'],r['ship']['v']) for r in rows}),
                             'result':final['result'],'tick':final['tick'],'locale':final['locale']})

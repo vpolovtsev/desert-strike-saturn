@@ -11,7 +11,7 @@ from pathlib import Path
 def load_symbols(link_map):
     text = Path(link_map).with_suffix(".map").read_text()
     return {name: int(addr, 16) for addr, name in re.findall(
-        r"^\s*(0x[0-9a-fA-F]+)\s+(game|tac|logbook)\s*$", text, re.M)}
+        r"^\s*(0x[0-9a-fA-F]+)\s+(game|tac|logbook|tacGates)\s*$", text, re.M)}
 
 
 def ram_words(state):
@@ -47,12 +47,16 @@ def probe(state, symbols):
         return x, y, struct.unpack_from(">h", g, p+20)[0]
     wing = [vehicle(0,i) for i in range(3)]
     x,y,_ = wing[lead]
+    # Two 8-byte TacGate records: SH ABI tail padding follows the split flag.
+    gates=region(ram,symbols['tacGates']+(race*3+chapter)*16,16)
+    crossings=[struct.unpack_from('>hhBBB',gates,k) for k in (0,8)]
     nearest = min(((a-x)**2+(b-y)**2 for a,b,h in (vehicle(1,i) for i in range(6)) if h>0), default=1<<30)
     if not (0<=x<1080 and 0<=y<80 and 0<=charge<=100):
         raise ValueError("flight coordinates/progress are outside the game contract")
     return dict(tac_stage=stage,lead=lead,pulse=pulse,charge=charge,chapter=chapter,site=dict(u=u,v=v),
                 result=result,tick=tick,ship=dict(u=x,v=y),hp=[p[2] for p in wing],race=race,
-                locale=locale,nearby=nearest<=55**2)
+                locale=locale,nearby=nearest<=55**2,at_site=(u-x)**2+(v-y)**2<=24**2,
+                at_gate=any(a-38<=x<=b+38 for a,b,lo,hi,split in crossings))
 
 
 if __name__=="__main__":
