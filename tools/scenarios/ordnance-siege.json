@@ -1,0 +1,9 @@
+[
+  {"wait_ms":14000,"key":"START"}, {"wait_ms":350,"key":"C"},
+  {"state":"01-approach","capture":"01-approach"},
+  {"wait_ms":180,"state":"02-opening","capture":"02-opening"},
+  {"wait_ms":480,"state":"03-sentry-hit","capture":"03-sentry-hit"},
+  {"wait_ms":1190,"state":"04-battery-run","capture":"04-battery-run"},
+  {"wait_ms":520,"state":"05-battery-hit","capture":"05-battery-hit"},
+  {"wait_ms":4750,"state":"06-core-run","capture":"06-core-run"}
+]

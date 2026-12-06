@@ -1,0 +1,6 @@
+[
+  {"wait_ms":14000,"key":"START"},
+  {"wait_ms":450,"key":"Y"}, {"wait_ms":600,"state":"loaded-pilot","capture":"loaded-desk"},
+  {"key":"B"}, {"wait_ms":450,"key":"X"}, {"key":"X"}, {"key":"C"},
+  {"wait_ms":800,"state":"after-restore","capture":"after-restore"}
+]

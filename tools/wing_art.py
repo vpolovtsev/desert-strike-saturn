@@ -25,7 +25,7 @@ SUPERSAMPLE = 3
 ANGLES = (0, 45, -90, -135)
 POSES = 10
 # Fixed VDP1 gaps; fieldCuts stores each palette address relative to 0x40000.
-SLOTS = ((0x40000,0x5c400), (0x61c00,0x67600))
+SLOTS = ((0x40000,0x5c380), (0x61c00,0x67600))
 FLEETS = (meridian_fleet, court_fleet, choir_fleet)
 # Maximum silhouette per chassis; a Tick is one member of a two-body cell.
 BOUNDS = (

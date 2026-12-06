@@ -4,6 +4,7 @@
 #include "../battle.h"
 #include "../campaign.h"
 extern void testCampaign(void);
+extern void testTactics(void);
 
 static void tickWave(void) {
     game.fighting = 1;
@@ -592,6 +593,7 @@ static void requisitionQuotes(void) {
 
 int main(void) {
     testCampaign();
+    testTactics();
     requisitionQuotes();
     expansionCombat();
     expansionWorksAndGoals();

@@ -167,7 +167,7 @@ def main(run):
         if a%32: raise ValueError(f'bearing {g} has an unaligned VDP1 CLUT')
         if step*8<w*h//2 or w%8 or x%4 or x+w>48 or y+h>40:
             raise ValueError(f'invalid bearing crop {g}')
-        if not any(lo<=a<b<=hi for lo,hi in ((0x40000,0x5c400),(0x61c00,0x67600))):
+        if not any(lo<=a<b<=hi for lo,hi in ((0x40000,0x5c380),(0x61c00,0x67600))):
             raise ValueError(f'bearing {g} overruns its VDP1 gap')
         if any(a<d and c<b for c,d in occupied): raise ValueError('two bearings overlap')
         occupied.append((a,b))

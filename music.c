@@ -4,11 +4,11 @@
 
 /*
  * Original synthesized 16-bit mono one-shots, 11025 Hz. The 68k's idle
- * vector/loop occupies SoundRAM+0..9; samples occupy +0x10000..+0x1dfff,
+ * vector/loop occupies SoundRAM+0..9; samples occupy +0x10000..+0x1efff,
  * away from both that placeholder and the +0x78000 PCM streaming area.
  * Slots 0..3 are reserved for effects; 16/17 remain the CDDA inputs.
  */
-enum { FX_COUNT = SFX_EXHALE+1, FX_SAMPLES = 2048, FX_VOICES = 4,
+enum { FX_COUNT = SFX_DEATH+1, FX_SAMPLES = 2048, FX_VOICES = 4,
        FX_BASE = 0x10000, FX_STRIDE = 0x1000, FX_BUSY_FRAMES = 16 };
 static unsigned char fxBusy[FX_VOICES];
 static int fxReady;
@@ -16,7 +16,7 @@ static int fxReady;
 static void makeFx(void) {
     volatile Sint16 *ram = (volatile Sint16 *)(SoundRAM + FX_BASE);
     static const unsigned short step[FX_COUNT] =
-        { 4200,3000,1500,2400,1200,2200,2800,800,5100,1300,4080,3280,760,1160 };
+        { 4200,3000,1500,2400,1200,2200,2800,800,5100,1300,4080,3280,760,1160,620 };
     unsigned int noise = 0x7654321u;
     for (int cue = 0; cue < FX_COUNT; cue++) {
         unsigned int phase = 0;
@@ -38,9 +38,34 @@ static void makeFx(void) {
             case SFX_CONFIRM: sample = (tone + (p < 128 ? 90 : -90)) / 2; break;
             case SFX_JUMP:    sample = tone; break;
             case SFX_BUY:     sample = (tone + ((int)((phase * 2u & 65535u) >> 8) - 128)) / 2; break;
-            case SFX_UNION:   sample = (tone + ((int)(noise >> 24) - 128)) / 2; break;
-            case SFX_COURT:   sample = (p < 128 ? 100 : -100); break;
-            case SFX_CHOIR:   sample = (tone + ((int)((phase * 3u & 65535u) >> 8) - 128)) / 2; break;
+            case SFX_UNION:
+                /* Metallic double report, followed by a short low recoil. */
+                filtered+=(((int)(noise>>24)-128)-filtered)>>2;
+                sample=(tone*2+filtered*3)/5;
+                if (i>240 && i<390) sample=sample*(390-i)/150;
+                else if (i>=390 && i<530) sample=sample*(i-390)/140;
+                break;
+            case SFX_COURT: {
+                /* A bright inharmonic glass resonance with a softer onset. */
+                int h=(i*3491>>8)&255;
+                int overtone=h<128 ? h*2-128 : 383-h*2;
+                sample=(tone*2+overtone)/3;
+                break;
+            }
+            case SFX_CHOIR:
+                /* Filtered organic pulse, with a second throbbing harmonic. */
+                filtered+=(((int)(noise>>24)-128)-filtered)>>3;
+                sample=(filtered*2+tone+(int)((phase*3u>>8)&255)-128)/4;
+                break;
+            case SFX_BREACH:
+                filtered+=(((int)(noise>>24)-128)-filtered)>>3;
+                sample=(filtered*3+tone)/4;
+                if (i<96) sample+=((int)(noise>>24)-128)/3;
+                break;
+            case SFX_DEATH:
+                filtered+=(((int)(noise>>24)-128)-filtered)>>2;
+                sample=(filtered*2+tone)/3;
+                break;
             case SFX_LATCH:
                 sample=(tone+((int)(noise>>24)-128))/2;
                 sample=sample*(i<190?190-i:i>=530 && i<660?660-i:0)/190;
@@ -63,11 +88,18 @@ static void makeFx(void) {
                 break;
             default:          sample = ((int)(noise >> 24) - 128 + tone / 2) * 2 / 3; break;
             }
-            /* Eight-sample attack and a 512-sample fade to exact zero. */
+            /* Weapon-specific contours stay short beneath the CD score. */
             gain = i < 8 ? i * 8 : 64;
-            if ((cue==SFX_IGNITION || cue==SFX_INHALE) && i<512) gain=i>>3;
-            if ((FX_SAMPLES - 1 - i) / 8 < gain)
-                gain = (FX_SAMPLES - 1 - i) / 8;
+            if (cue==SFX_UNION) gain=i<8 ? i*8 : i<530 ? 64 : i<950 ? (950-i)*64/420 : 0;
+            else if (cue==SFX_COURT) gain=i<72 ? i*64/72 : (2047-i)*64/1975;
+            else if (cue==SFX_CHOIR) gain=i<128 ? i/2 : i<1152 ? 64 : (2047-i)/14;
+            else if (cue==SFX_BREACH) gain=i<16 ? i*4 : (2047-i)/32;
+            else if (cue==SFX_DEATH) gain=i<12 ? i*5 : i<1300 ? (1300-i)*60/1288 : 0;
+            else {
+                if ((cue==SFX_IGNITION || cue==SFX_INHALE) && i<512) gain=i>>3;
+                if ((FX_SAMPLES - 1 - i) / 8 < gain)
+                    gain = (FX_SAMPLES - 1 - i) / 8;
+            }
             ram[cue * FX_SAMPLES + i] = (Sint16)(sample * gain);
         }
     }

@@ -7,6 +7,14 @@ void testCampaign(void) {
         assert(logbook.lastPort[r] == ANCHORAGE && guidance(r));
         assert(portOpen(r, 0) && !portOpen(r, 1) && !portOpen(r, 3));
         assert(rosterKinds(r) == 1 && rosterKits(r) == 0);
+        assert(!expeditionRank(r));
+        logExpedition(r,2);
+        assert(!expeditionRank(r));
+        for (int c=0;c<3;c++) {
+            logExpedition(r,c); logExpedition(r,c);
+            assert(expeditionRank(r)==c+1);
+        }
+        assert(!logbook.cleared[r] && guidance(r));
         logVictory(r, 0);
         assert(portOpen(r, 1) && portOpen(r, 3) && !portOpen(r, 4));
         assert(rosterKinds(r) == 2 && rosterKits(r) == 0);

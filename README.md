@@ -4,11 +4,23 @@
 
 ## Play
 
-Run `play.cmd` from the repository on Windows, or extract `build/Desert-Strike-Black-Iris-Keyframe.zip` and open **`game.cue`** in a Saturn emulator. Keep the ISO and **seven** numbered WAVs alongside it. Opening the ISO alone omits the soundtrack.
+Run `play.cmd` from the repository on Windows, or extract `build/Desert-Strike-Long-Signal.zip` and open **`game.cue`** in a Saturn emulator. Keep the ISO and **seven** numbered WAVs alongside it. Opening the ISO alone omits the soundtrack.
 
 Press **Start** at the title. **Left/Right** selects a fleet, **Up/Down** switches Campaign / Free Skirmish, **X** toggles that faction's guidance, and **C** restores the last battle checkpoint. In skirmish, shoulders choose the theater; every chassis and kit is available. In campaign, **Start** opens the navigation chart.
 
 **Z** in the fleet registry replays the selected fleet's own carrier departure. A completed campaign adds the Black Iris escape. **Start** skips each sequence independently.
+
+**Y** at the registry or star chart opens **Long Signal**. Each fleet has its own three-operation expedition: recover two isolated signals, escort a slower courier through two docks, then silence two guarded emitters in order. Each operation ends with extraction. These are direct-control battles on a 1,080-unit corridor; the original 600-unit campaign fields, wave economy and formation controls remain available.
+
+| Expedition control | Order |
+| --- | --- |
+| D-pad | Steer the selected unit along or across the corridor; wingmen maintain formation and fire in range. |
+| B | Take the helm of the next living wingman. You can drive the courier yourself. |
+| A | Trigger the fleet's local ability: Meridian field repair, Court area shield, or Choir rupture. |
+| C | Plot a course to the marked site. Manual steering overrides it. Each new objective needs a fresh order. |
+| Start / Y | Suspend the sortie. Resume or abandon it without replacing your normal battle checkpoint. |
+
+Clears save separately for each fleet. Recovery grants **+2 opening requisition** in subsequent campaign operations. The convoy grants **+2 income per wave**. The final operation licenses the **Aurora Kite**, **Glass Saint** or **Ember Twins**: the fleet's standard first chassis gains a distinct livery, **+2 hull** and **+1 shot**. Check its hero and action studies in the campaign armory. Replaying a mission does not stack its reward.
 
 | Fleet and campaign | Chassis and counters |
 | --- | --- |
@@ -48,7 +60,7 @@ The portrait identifies the selected unit. During a wave, the command strip sepa
 
 **Before spending:** Base Works shows the selected installation or chassis, its current and next stats, price, and balance left or short. Defense hull is its actual condition: an upgrade also repairs it. Fleet-wide doctrines preview their effect on the chassis you were inspecting in deployment. In the armory, **IN CELL / VIEW** compares the installed and proposed chassis, including doctrines; **STOCK / VIEW** on an empty cell compares against the candidate's standard pattern. A shorter cooldown is better. The refit fee appears before you press X.
 
-Each side opens with a 16-requisition budget and two pre-purchased formations. The timed breach contract adds a 12-requisition offensive reserve. A formation returns every wave. Clearing a wave pays 6 requisition plus 2 per **Requisition Relay** level. The relay costs 6, 9 and 12 to upgrade.
+Before expedition bonuses, each side opens with a 16-requisition budget, including two pre-purchased formations. The timed breach contract adds a 12-requisition offensive reserve. A formation returns every wave. Clearing a wave pays 6 requisition plus 2 per **Requisition Relay** level. The relay costs 6, 9 and 12 to upgrade.
 
 **Hull Mesh** and **Fire Control** are fleet-wide purchases for the current operation, not permanent campaign bonuses. Each has two ranks costing 6 then 10 requisition. Mesh adds 2 hull per unit per rank. Fire Control shortens each attack cycle by 2 ticks per rank (minimum 6). The armory shows the adjusted hull and firing cycle. Spending early on a doctrine means fewer bodies at the relay.
 
@@ -56,11 +68,13 @@ The **outer sentry** and **inner battery** fire independently. Attackers strike 
 
 ## Checkpoints
 
-Use **Y → Save checkpoint** during deployment or battle. **Load checkpoint** restores the live formation, relay, doctrines and mission counters. Battle and pilot log use separate two-generation journals: restoring a battle does not rewind campaign progress. Signal Run v2 battles and v1 pilot logs load directly; new writes use battle v3 and pilot v2. Returning five-clear pilots keep their clears, kits and guidance preference and can immediately fly Act II. The older prototype v1 *battle* layout remains incompatible and is ignored, not erased at boot.
+Use **Y → Save checkpoint** during normal deployment or battle. **Load checkpoint** restores the live formation, relay, doctrines and mission counters. Restoring a battle does not rewind the pilot. New writes use battle v3 (unchanged) and pilot v3 (three additional expedition ranks). Battle v2 and pilot v1/v2 migrate; an existing pilot starts at the first expedition with its campaign, kits and guidance intact. A damaged newest journal can fall back to the other valid generation. The old prototype v1 *battle* layout remains incompatible.
 
 ## Graphics and audio
 
 VDP1 draws the carrier exterior, flight deck, escort and breaking Iris rings as real-time polygons. On the battlefield every chassis has ten sculpted poses: neutral, five movement keys, a brace, a strike, a follow-through and a settle. A unit still strides while reloading if its target moves out of range. The Survey Kite, Anchor Rig and Horizon Array retain those actions from three extra bearings. **C → Z** in the armory cycles four native 96×80 studies and the live sprites; the kit markings and model geometry are the same ones you see in combat.
+
+Meridian rounds, Court lances and Choir spores actually travel between their recorded firing points and targets. The VDP1 turns their textured quads to the shot heading. Hits flash, throw a shockfront, shed a plume and cool to cinders; a fort breach reads larger than a unit loss. `tools/ordnance_art.py` packs nineteen indexed cels and three material palettes into **2,528 bytes**. They are installed once. The Saturn does not draw the texture art at startup or upload new frames during combat.
 
 Each carrier has its own interior, exterior, orbital sky and launch sounds. **Wayline Seven** is a Meridian survey carrier: retracting deck jaws, a numbered catapult and a bridge island above twin booms. The Court's **Corona of Hours** suspends its courier inside the Votive Gate; enamel shutters part, and the ship rises through the hollow of a crowned annulus. The Choir's **Mother-of-Echoes** opens a living brood throat. Its shell carries breathing sacs, pale ribs and three trailing fronds. The three departures use native VDP1 geometry rather than film clips.
 
@@ -92,13 +106,15 @@ The first six cues were composed with `tools/score.py`, FluidSynth and S. Christ
 
 Keep the repository in `Homebrew/Projects`, the SH-COFF compiler and SGL libraries in `Homebrew/Compiler`, and Mednafen in `Homebrew/Emulators/mednafen`. Normal builds use the checked-in art and audio. The optional packing and composition scripts are under `tools`. The SGL work-area configuration originates in the local Blank SGL sample.
 
-`dev.cmd test` exercises faction progression, real-resource winning routes with and without the bonus contracts, terrain and relay rules, refit/swap, deterministic continuation, dense late skirmishes and 180 seeded single-wave pairings. `dev.cmd build` checks the Saturn image, program memory, packed art/VDP1 bounds and mixed-mode disc.
+`dev.cmd test` exercises the original campaign, economy and dense late fights, plus all nine expedition routes under fire with two lead choices, courier loss/protection, ordered emitters and the earned hull/shot bonus. `dev.cmd build` checks high work RAM, packed assets, VDP1 ranges and the mixed-mode disc.
 
-Without the local QA harness, use `build.cmd`. From an MSVC developer prompt in `build\`, run `cl /nologo /O2 /std:c11 ..\battle.c ..\campaign.c ..\tests\logbook.c ..\tests\match.c /Fe:match-test.exe`, then `match-test.exe`.
+Without the local QA harness, use `build.cmd`. From an MSVC developer prompt in `build\`, run `cl /nologo /O2 /std:c11 ..\battle.c ..\tactics.c ..\campaign.c ..\tests\logbook.c ..\tests\expedition_routes.c ..\tests\match.c /Fe:match-test.exe`, then `match-test.exe`.
 
 For the 3D geometry regression, from the same `build\` prompt run `cl /nologo /O2 /std:c11 /I..\tests ..\tests\geometry.c ..\campaign.c /Fe:geometry-test.exe`, then `geometry-test.exe`. To compare against the actual Saturn draw list, export `geometry-test.exe --dump 1 0 court.bin` (fleet 0–2; scene 0 launch, 1 extraction), save a Mednafen state during that fleet's launch with **F5**, then run `python ..\tools\vdp1_proof.py path\to\game.mc0 court.bin`. `tools/terrain_proof.py` checks native-pixel motion against `terrain-survey.json` footage recorded with `-VideoCapture`.
 
-Run `python tools/field_proof.py RUN` on a `tools/scenarios/field-foundry.json` capture to compare the visible forts, starter units and uplinks with the shipped palettes and cels. For the 40v40 mirror, record `crowd.json` with `-VideoCapture`, save a Mednafen state with **F5** just after `02-dense-engagement.png`, copy that state to `RUN/02-dense-engagement.mc0` and run `python tools/formation_proof.py RUN`. It checks whether the submitted bodies actually reached the screen, not just whether their commands were queued.
+Run `python tools/field_proof.py RUN` on a `tools/scenarios/field-foundry.json` capture to compare visible forts, starter units and uplinks with the shipped palettes and cels. For a 40v40 mirror, record `tools/scenarios/crowd.json` with `-VideoCapture`, then run `python tools/formation_proof.py RUN`. It checks whether the submitted bodies reached the screen, not just whether their commands were queued.
+
+For the direct-control campaign tour, generate the scenario with `python tools/flight_tour.py all`, run it on the extracted CUE using `tools/emulator.ps1`, then run `python tools/flight_proof.py RUN` with the matching link map. The pilot sends controller input; save-state telemetry is read-only. For effects, record `tools/scenarios/ordnance.json` with an acting seed and `-VideoCapture`; `python tools/ordnance_proof.py RUN1 RUN2 RUN3` compares the installed atlas and submitted commands against the recorded scanout.
 
 ## Run a development goal
 Open `team.cmd`, type **`/goal`**, press Enter, and enter your objective. GPT-6.2 Astra directs the game, delegates to the project team and verifies playable milestones until the goal is met or it needs a specific human decision or hardware check. To start directly from a shell, use `team.cmd --goal "your objective"`.

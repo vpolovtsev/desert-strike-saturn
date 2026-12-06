@@ -1,0 +1,11 @@
+[
+  {"wait_ms":14000,"key":"START"},
+  {"wait_ms":350,"key":"C"},
+  {"capture":"01-approach","state":"01-approach"},
+  {"wait_ms":180,"capture":"02-opening","state":"02-opening"},
+  {"wait_ms":220,"capture":"03-first-clash","state":"03-first-clash"},
+  {"wait_ms":250,"capture":"04-crossfire","state":"04-crossfire"},
+  {"wait_ms":350,"capture":"05-engagement","state":"05-engagement"},
+  {"wait_ms":500,"capture":"06-heavy-salvo","state":"06-heavy-salvo"},
+  {"wait_ms":650,"capture":"07-late-clash","state":"07-late-clash"}
+]

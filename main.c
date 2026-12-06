@@ -3,13 +3,15 @@
 #include "sound.h"
 #include "cockpit.h"
 #include "typography.h"
+#include "expedition.h"
+#include "tactics.h"
 void musicInit(void), musicPlay(int), musicTick(void);
 char *saveMatch(void);
 int loadMatch(void);
 char *saveLog(void);
 void loadLog(void);
 
-enum Screen { TITLE, FLEET, CHART, FLIGHT, BRIEF, CINEMA, FIELD, LOADOUT, COMMAND, WORKS, RESULT };
+enum Screen { TITLE, FLEET, CHART, FLIGHT, BRIEF, CINEMA, FIELD, LOADOUT, COMMAND, WORKS, RESULT, EXPEDITION };
 static enum Screen screen;
 static int race, locale, choice, skirmish, column, row, kind, destination, shoulderFrames;
 static int node, dock, travel, variant, moving = -1, dirtyLog;
@@ -19,6 +21,8 @@ static int armoryView, dossierDirty;
 static const char *message = "";
 static unsigned frame,registryStart;
 static int follow,panSpeed;
+static enum Screen expeditionReturn;
+static unsigned resultStart;
 
 static void change(enum Screen next) {
     screen = next;
@@ -132,8 +136,11 @@ static void startReel(int scene, int preview) {
     playFx(scene?SFX_CONFIRM:SFX_LATCH+race*2);
 }
 static void deployOperation(void) {
+    int rank=expeditionRank(race);
     operation(race, theaterFor(race,node), defenderFor(race,node), node,
-              rosterKinds(race), rosterKits(race));
+              rosterKinds(race), rosterKits(race) | (rank>=3?ACE_LICENSE:0));
+    if (rank>=1) game.credits[0]+=2;
+    if (rank>=2) game.income[0]++;
     enterField();
 }
 static void selectKind(int delta) {
@@ -146,6 +153,15 @@ static void control(Uint16 down, Uint16 press) {
     if ((press & (PER_DGT_KL|PER_DGT_KR|PER_DGT_KU|PER_DGT_KD)) &&
         (screen != FIELD || !game.fighting)) playFx(SFX_NAV);
     if (press & PER_DGT_ST) playFx(SFX_CONFIRM);
+    if (screen==EXPEDITION) {
+        if (expeditionInput(down,press)) {
+            if (expeditionReturn==CHART) chart(0); else fleet();
+        }
+        return;
+    }
+    if ((screen==FLEET || screen==CHART) && (press&PER_DGT_TY)) {
+        expeditionReturn=screen; change(EXPEDITION); expeditionOpen(race); return;
+    }
     if (screen == TITLE) {
         if (press & PER_DGT_ST) fleet();
     } else if (screen == FLEET) {
@@ -216,7 +232,7 @@ static void control(Uint16 down, Uint16 press) {
             if (!game.fighting) {
                 int result = outcome();
                 if (result) {
-                    change(RESULT);
+                    resultStart=frame; change(RESULT);
                     musicPlay(result == 1 ? 4 : 5);
                     if (!skirmish && result == 1) {
                         logVictory(race, node);
@@ -393,7 +409,7 @@ static void registry(void) {
     left(18,164,180,UI_BODY,skirmish?locales[locale]:fleetName[race]);
     right(200,164,102,UI_VALUE,guidance(race)?"X guidance: on":"X guidance: off");
     left(18,181,284,UI_HINT,*message?message:skirmish?
-         "Left/right fleet   Up/down mode   L/R theater":"Left/right fleet   Up/down mode");
+         "L/R theater   Y expeditions":"D-pad fleet / mode   Y expeditions");
     actions(198,skirmish?"Start / Deploy":"Start / Chart","Z / Theatre","C / Restore");
 }
 static void navigation(void) {
@@ -417,7 +433,7 @@ static void navigation(void) {
     right(213,159,89,UI_VALUE,logbook.cleared[race]&(1<<node)?"Cleared":!portOpen(race,node)?"Locked":
         sideContract(node)?"Contract":"Story");
     left(18,172,281,UI_BODY,objective[node]);
-    left(18,185,281,UI_LABEL,*message?message:reward[node]);
+    left(18,185,215,UI_LABEL,*message?message:reward[node]); right(236,185,66,UI_HINT,"Y / Sorties");
     actions(198,"D-pad / Scan","A / Plot course","B / Registry");
 }
 static void transmission(void) {
@@ -457,7 +473,7 @@ static void armory(void) {
                                       "Z view: rear","Z view: action"};
     box(7,3,306,33); cockpitSeal(15,10);
     left(40,8,160,UI_TITLE,units[race][kind].name);
-    right(202,9,100,UI_VALUE,variant?kitName[race][kind]:"Standard pattern");
+    right(202,9,100,UI_VALUE,variant?kitName[race][kind]:!kind && (game.kits&ACE_LICENSE)?aceName[race]:"Standard pattern");
     left(40,23,70,UI_LABEL,"ARMORY / HIRE"); uiNumber(111,23,19,unitCost(race,kind,variant),UI_VALUE);
     right(174,23,95,UI_LABEL,"TREASURY"); uiNumber(274,23,28,game.credits[0],UI_VALUE);
     static const unsigned char studyCycle[]={0,1,2,3,4,5,8,6,7,9};
@@ -570,8 +586,9 @@ static void flightDeck(void) {
          "Clear of debris / Signal restored"):call[race][beat]);
 }
 static void draw(void) {
-    backdropMotion(frame,screen==FIELD || screen==RESULT);
+    backdropMotion(frame,screen==FIELD || screen==RESULT || screen==EXPEDITION);
     switch (screen) {
+    case EXPEDITION: expeditionDraw(frame); break;
     case TITLE:
         box(53,194,214,26);
         uiCaption(57,194,206,26,UI_TITLE,"Black Iris / Press Start");break;
@@ -582,7 +599,9 @@ static void draw(void) {
     case LOADOUT: armory();break;
     case FIELD: arena(column,row,!game.fighting,frame);effectsDraw();hud();break;
     case RESULT: {
-        arena(column,row,0,frame);effectsDraw();int win=outcome()==1;
+        arena(column,row,0,frame); effectsDraw();
+        if (frame-resultStart<24) break;
+        int win=outcome()==1;
         box(14,54,292,121);cockpitSeal(25,62);
         uiCaption(47,60,249,21,UI_TITLE,win?"Operation complete":outcome()==2?"Mutual destruction":"Operation lost");
         left(26,85,268,UI_LABEL,skirmish?locales[locale]:dispatches[race][node].call);

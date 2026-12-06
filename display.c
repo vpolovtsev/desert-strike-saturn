@@ -1,6 +1,7 @@
 #include "chassis_art.h"
 #include "atmosphere.h"
 #include "phase_field.h"
+#include "tactics.h"
 #define BASE_ART 0x6a000
 #define ROAD_ART 0x76000
 #define FORT_BYTES (32+3*56*48/2)
@@ -20,6 +21,12 @@ typedef char MapVramBounds[(ROAD_ART+MAP_BYTES<=PROP_B)?1:-1];
 extern const unsigned char fieldSheets[];
 extern const Uint32 meridianTurns[];
 extern const unsigned char fieldForts[], fieldFittings[];
+/* Three 32-byte elite CLUTs occupy the reserved gap after the field cuts. */
+#define ELITE_CLUT_BASE 0x5c380
+#define ELITE_CLUT_END (ELITE_CLUT_BASE+3*32)
+typedef char EliteVramBounds[(ELITE_CLUT_BASE%32==0 &&
+                               ELITE_CLUT_END<=0x5c3e0 &&
+                               ELITE_CLUT_END<=0x5c400)?1:-1];
 #define LANDMARK_BASE 0x5c400
 #define LANDMARK_BYTES (32+2*56*64/2)
 typedef char ChassisVramBounds[(CHASSIS_VRAM<LANDMARK_BASE &&
@@ -208,7 +215,6 @@ static void tile(int u, int v, int w, int d, int z, Uint16 color, int depth) {
          color, depth);
 }
 
-static int absval(int n) { return n < 0 ? -n : n; }
 Uint16 celScratch[FORT_BYTES/2];
 void unpackCel(const unsigned char *p,Uint16 *dst,int bytes) {
     unsigned char *out=(unsigned char *)dst,*end=out+bytes;
@@ -248,6 +254,43 @@ static const unsigned char *installSheets(const unsigned char *p,int addr,int co
     return p;
 }
 
+/* CPU copy is also consumed by the armory and portrait. */
+const Uint16 *acePalette(int race) {
+    static Uint16 palettes[3][16];
+    static int ready;
+    static const unsigned char tone[3][3]={{12,21,31},{29,20,8},{23,10,27}};
+    if (!ready) {
+        for (int fleet=0;fleet<3;fleet++) {
+            const Uint16 *src=chassisPalette(fleet,0);
+            palettes[fleet][0]=src[0];
+            for (int i=1;i<16;i++) {
+                Uint16 c=src[i];
+                int r=c&31,g=(c>>5)&31,b=(c>>10)&31;
+                int light=(r*3+g*6+b)/10;
+                if (!(c&0x8000) || light<4) { palettes[fleet][i]=c; continue; }
+                int hi=r>g?r:g, lo=r<g?r:g;
+                if (b>hi) hi=b;
+                if (b<lo) lo=b;
+                if (hi-lo>7 && light>12) {
+                    r=fleet==0?14:31;
+                    g=fleet==0?31:fleet==1?27:13;
+                    b=fleet==0?31:fleet==1?12:24;
+                } else {
+                    r=(r+tone[fleet][0]*light/17)/2;
+                    g=(g+tone[fleet][1]*light/17)/2;
+                    b=(b+tone[fleet][2]*light/17)/2;
+                    if (r>31) r=31;
+                    if (g>31) g=31;
+                    if (b>31) b=31;
+                }
+                palettes[fleet][i]=RGB(r,g,b);
+            }
+        }
+        ready=1;
+    }
+    return palettes[race];
+}
+
 void paintUnits(void) {
     static int resident;
     if (resident) { effectsInit(); return; }
@@ -280,6 +323,11 @@ void paintUnits(void) {
             for (int i=rowWords*cut[3];i<stride/2;i++) *v++=0;
         }
     }
+    v=(volatile Uint16 *)(SpriteVRAM+ELITE_CLUT_BASE);
+    for (int race=0;race<3;race++) {
+        const Uint16 *src=acePalette(race);
+        for (int i=0;i<16;i++) *v++=src[i];
+    }
     v = (volatile Uint16 *)(SpriteVRAM + BASE_ART);
     const unsigned char *src=fieldForts;
     for (int record=0;record<13;record++) {
@@ -295,17 +343,11 @@ void paintUnits(void) {
 }
 /* Sort world footprints, not view-relative quotients. Panning must never
    change the order of two stationary actors which overlap on screen. */
-int depthAt(Point p) { return 416 - ((p.u + p.v) >> 1); }
+int depthAt(Point p) {
+    return 416 - ((p.u + p.v) >> (game.mission==-2 ? 2 : 1));
+}
 static int intersects(Point p,int left,int top,int right,int bottom) {
     return p.u+right>=0 && p.u+left<320 && p.v+bottom>=0 && p.v+top<224;
-}
-static void beam(Point from, Point to, int color, int depth, int size) {
-    Point a = project(from.u, from.v, 6), b = project(to.u, to.v, 4), c = b, d = a;
-    if ((a.u<0 && b.u<0) || (a.u>=320 && b.u>=320) ||
-        (a.v<0 && b.v<0) || (a.v>=224 && b.v>=224)) return;
-    if (absval(a.u-b.u)>=absval(a.v-b.v)) { c.v+=size; d.v+=size; }
-    else { c.u+=size; d.u+=size; }
-    quad(a, b, c, d, color, depth);
 }
 /* Ground-only blend layer: all actor sprites sort in front of depth 464. */
 static void contact(Point screen,int shape) {
@@ -328,12 +370,6 @@ static void drawVehicle(int s, int i) {
         return;
     int race = game.race[s], k = v->kind, depth = depthAt(pos);
     Point p = project(pos.u, pos.v, 0);
-    if (v->flash && race == 0 && k == 0) {
-        Point from = {pos.u, pos.v + 2}, to = {v->aim.u, v->aim.v + 2};
-        beam(pos, v->aim, RGB(10, 29, 27), depth - 2, 1);
-        beam(from, to, RGB(31, 21, 9), depth - 3, 1);
-    } else if (v->flash && (race == 1 || (race == 0 && k == 2)))
-        beam(pos, v->aim, accent[race], depth - 2, k == 2 ? 2 : 1);
     if (!intersects(p,-25,-38,25,8)) return;
     static const unsigned char shadow[3][KINDS]={
         {0,1,2,3,2}, {1,0,0,0,1}, {4,3,0,3,1}
@@ -363,7 +399,9 @@ static void drawVehicle(int s, int i) {
     Point facing = heading[v->facing];
     sprite.CTRL = (facing.u - facing.v < 0 || (facing.u == facing.v && s)) ? 0x10 : 0;
     sprite.PMOD = 0x88;
-    sprite.COLR = (v->variant ? SPECIALIST_VRAM + idx*32 : addr)/8;
+    sprite.COLR = (!s && k==0 && !v->variant && (game.kits&ACE_LICENSE)
+                   ? ELITE_CLUT_BASE+race*32
+                   : v->variant ? SPECIALIST_VRAM+idx*32 : addr)/8;
     sprite.SIZE = ((cut[2]/8) << 8) | cut[3];
     sprite.SRCA = (addr + 32 + pose*fieldUnits(cut,6)*8)/8;
     sprite.XA = p.u - 160 - 24 + ((sprite.CTRL & 0x10) ? 48-cut[0]-cut[2] : cut[0]);
@@ -375,7 +413,7 @@ static void structures(int s,unsigned frame) {
     for (int t = 0; t < 3; t++) {
         Point p = building(s, t);
         Point pos = project(p.u, p.v, 0);
-        if (!intersects(pos,-28,-44,28,12) && !(t<2 && game.fort[s][t].flash))
+        if (!intersects(pos,-28,-44,28,12))
             continue;
         Defense *d = t < 2 ? &game.fort[s][t] : 0;
         int w = t == 2 ? 22 : 12, depth = depthAt(p), x = p.u - w / 2, y = p.v - w / 2;
@@ -395,8 +433,6 @@ static void structures(int s,unsigned frame) {
         if (d && !dead) {
             for (int n = 0; n < d->level; n++)
                 tile(x + 2 + 3 * n, y + w - 2, 2, 2, 1, accent[race], depth - 4);
-            if (d->flash)
-                beam(p, d->aim, accent[race], depth - 5, 2);
         }
     }
 }
@@ -432,7 +468,7 @@ static void road(int u,int v,int width,int material,int phase,int depth) {
 
 static void terrainDetail(int u,int loc,int phase) {
     static const Uint16 marking[] = {RGB(23,16,9),RGB(22,20,13),RGB(12,20,18)};
-    if (u >= 200 && u < 400) {
+    if ((game.mission==-2 ? (u%400>=200) : (u>=200 && u<400))) {
         int v = loc == 0 ? 0 : loc == 1 ? 28 : 48;
         int width = loc == 0 ? 32 : loc == 1 ? 24 : 32;
         road(u,v,width,loc*3+1,phase,486);
@@ -552,6 +588,94 @@ static void relay(unsigned frame) {
     sprite.YA=screen.v-112-26;
     slSetSprite(&sprite,depth*65536);
 }
+/* Expedition markers live in world space and are rejected before submitting
+   any primitives. The site is the simulation's actual interaction point. */
+static void tacObjective(unsigned frame) {
+    Point pos=tac.site, screen=project(pos.u,pos.v,0);
+    if (!intersects(screen,-55,-70,55,35)) return;
+    int u=pos.u,v=pos.v,depth=depthAt(pos);
+    Uint16 ink=accent[game.race[0]];
+    if (tac.stage==2) {
+        /* Extraction chevrons and a white landing cross. */
+        tile(u-18,v-18,36,2,1,RGB(31,31,31),478);
+        tile(u-18,v+16,36,2,1,RGB(31,31,31),478);
+        tile(u-2,v-12,4,24,1,ink,477);
+        tile(u-12,v-2,24,4,1,ink,477);
+    } else if (tac.chapter==0) {
+        /* Receiver perimeter, with a moving scan and charge bar. */
+        tile(u-16,v-16,32,2,1,ink,478);
+        tile(u-16,v+14,32,2,1,ink,478);
+        tile(u-16,v-16,2,32,1,ink,478);
+        tile(u+14,v-16,2,32,1,ink,478);
+        tile(u-12+(frame%24),v-12,2,24,1,RGB(24,31,29),477);
+        /* A broad upright receiver face reads above the ground scan at
+           320x224, with a high-contrast crossbar. */
+        quad(project(u-9,v,9),project(u+9,v,9),
+             project(u+9,v,23),project(u-9,v,23),RGB(6,10,12),depth-2);
+        quad(project(u-7,v,15),project(u+7,v,15),
+             project(u+7,v,18),project(u-7,v,18),ink,depth-4);
+    } else if (tac.chapter==1) {
+        /* Dock and parallel guidance lanes. */
+        tile(u-20,v-15,40,3,1,ink,478);
+        tile(u-20,v+12,40,3,1,ink,478);
+        tile(u+17,v-15,3,30,1,ink,478);
+        tile(u-27,v-6,18,2,1,RGB(27,27,20),478);
+        tile(u-27,v+4,18,2,1,RGB(27,27,20),478);
+        /* Dock gantry: two substantial posts and a bright overhead lintel. */
+        quad(project(u-15,v,2),project(u-10,v,2),
+             project(u-10,v,28),project(u-15,v,28),ink,depth-2);
+        quad(project(u+10,v,2),project(u+15,v,2),
+             project(u+15,v,28),project(u+10,v,28),ink,depth-2);
+        quad(project(u-15,v,25),project(u+15,v,25),
+             project(u+15,v,30),project(u-15,v,30),RGB(31,27,15),depth-3);
+    } else {
+        /* Emitter bodies are drawn separately at both fixed enemy sites. */
+        ink=(frame&8)?RGB(31,8,4):RGB(22,3,4);
+    }
+    /* Upright beacon gives an unambiguous aim point above actors. */
+    quad(project(u-3,v,3),project(u+3,v,3),
+         project(u+3,v, tac.stage==2?38:30),
+         project(u-3,v, tac.stage==2?38:30),ink,depth-3);
+    tile(u-10,v+19,20,2,1,RGB(7,7,7),477);
+    if (tac.charge>=5 && tac.stage<2)
+        tile(u-10,v+19,20*tac.charge/100,2,2,ink,476);
+}
+
+static void tacEmitters(unsigned frame) {
+    if (tac.chapter!=2) return;
+    for (int i=0;i<2;i++) {
+        Point p=game.field[1][i*2].position;
+        Point screen=project(p.u,p.v,0);
+        if (!intersects(screen,-40,-55,40,25)) continue;
+        int cold=i<tac.stage;
+        Uint16 ink=cold?RGB(7,10,12):(frame&8?RGB(31,8,4):RGB(22,3,4));
+        tile(p.u-12,p.v-12,24,24,1,RGB(11,3,5),480);
+        tile(p.u-14,p.v-2,28,4,1,ink,478);
+        tile(p.u-2,p.v-14,4,28,1,ink,478);
+        quad(project(p.u-6,p.v,3),project(p.u+6,p.v,3),
+             project(p.u+3,p.v,cold?12:34),project(p.u-3,p.v,cold?12:34),
+             ink,depthAt(p)-2);
+    }
+}
+
+static void tacTeamMarks(void) {
+    for (int i=0;i<game.count[0];i++) {
+        Vehicle *v=&game.field[0][i];
+        if (v->hp<=0 || (i!=tac.lead && !(tac.chapter==1 && i==2))) continue;
+        Point p=v->position, screen=project(p.u,p.v,0);
+        if (!intersects(screen,-25,-42,25,15)) continue;
+        Uint16 ink=i==tac.lead ? (tac.pulse==0?RGB(31,31,16):RGB(10,25,25))
+                                : RGB(31,20,5);
+        int r=i==tac.lead?10:7;
+        tile(p.u-r,p.v-r,2*r,1,1,ink,457);
+        tile(p.u-r,p.v+r-1,2*r,1,1,ink,457);
+        tile(p.u-r,p.v-r,1,2*r,1,ink,457);
+        tile(p.u+r-1,p.v-r,1,2*r,1,ink,457);
+        if (tac.chapter==1 && i==2)
+            tile(p.u-5,p.v,10,2,24,RGB(31,20,5),depthAt(p)-5);
+    }
+}
+
 void arena(int column, int row, int planning, unsigned frame) {
     int loc = game.locale;
     slScrPosNbg1((camera-85)*4096,0);
@@ -564,15 +688,24 @@ void arena(int column, int row, int planning, unsigned frame) {
         road(u,0,WIDTH,loc*3,phase,490);
         for (int side=0;side<2;side++) {
             shore(u,col,side,loc,phase);
-            if (u>=0 && u<LENGTH && ((col+side)&1)==0) basinProp(u,side,loc);
+            if (u>=0 && u<(game.mission==-2?TAC_LENGTH:LENGTH) &&
+                ((col+side)&1)==0) basinProp(u,side,loc);
         }
         terrainDetail(u,loc,phase);
         if (game.mission==7) irisGrid(u);
         if (++phase==3) phase=0;
     }
     installation(157,loc,frame); installation(344,loc,frame); installation(518,loc,frame);
-    relay(frame);
-    if (planning && camera <= 325) {
+    if (game.mission==-2) {
+        installation(705,loc,frame); installation(892,loc,frame);
+        installation(1059,loc,frame);
+        tacEmitters(frame);
+        tacObjective(frame);
+        tacTeamMarks();
+    } else {
+        relay(frame);
+    }
+    if (game.mission!=-2 && planning && camera <= 325) {
         for (int c = 0; c < COLUMNS; c++)
             for (int r = 0; r < ROWS; r++) {
                 Point p = cell(0, c, r);
@@ -586,7 +719,7 @@ void arena(int column, int row, int planning, unsigned frame) {
         tile(p.u + 6, p.v - 7, 1, 14, 0, ink, 450);
     }
     for (int s = 0; s < 2; s++) {
-        structures(s,frame);
+        if (game.mission!=-2) structures(s,frame);
         for (int i = 0; i < game.count[s]; i++)
             drawVehicle(s, i);
     }

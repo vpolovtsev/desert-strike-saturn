@@ -1,6 +1,12 @@
 #include "campaign.h"
 
-Logbook logbook = {{0, 0, 0}, {ANCHORAGE, ANCHORAGE, ANCHORAGE}, 0};
+Logbook logbook = {{0, 0, 0}, {ANCHORAGE, ANCHORAGE, ANCHORAGE}, 0, {0,0,0}};
+const char *const aceName[3] = {"Aurora Kite","Glass Saint","Ember Twins"};
+int expeditionRank(int race) { return logbook.sorties[race]; }
+void logExpedition(int race, int chapter) {
+    if ((unsigned)chapter<3 && logbook.sorties[race]==chapter)
+        logbook.sorties[race]=(unsigned char)(chapter+1);
+}
 char *const campaignName[] = {"The Last Mile", "The Broken Diadem", "A Voice for the Deep"};
 char *const fleetName[] = {"Tern survey tender", "Votive prism ark", "Canticle seedship"};
 char *const captain[] = {"Pilot Sen", "Cantor Eshe", "The First Voice"};

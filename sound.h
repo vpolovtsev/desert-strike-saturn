@@ -16,7 +16,8 @@ enum {
     SFX_VOTIVE,
     SFX_ASCENT,
     SFX_INHALE,
-    SFX_EXHALE
+    SFX_EXHALE,
+    SFX_DEATH
 };
 
 void playFx(int cue);

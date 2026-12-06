@@ -11,15 +11,21 @@ static struct { Header h; union { Match match; Logbook book; } body; } record;
 typedef struct { Uint32 version, bytes, oldBytes; Uint8 names[2][12]; } Journal;
 typedef char MatchV2Prefix[(offsetof(Match, tech) == 3208) ? 1 : -1];
 static Journal checkpoint = {0x44530003, sizeof(Match), offsetof(Match,tech), {"DSSTRIKE_A", "DSSTRIKE_B"}};
-static Journal pilot = {0x53470002, sizeof(Logbook), sizeof(Logbook), {"DSS_LOG_A", "DSS_LOG_B"}};
-static Uint32 library[4096] __attribute__((aligned(16))), work[2078];
+typedef char PilotPrefix[(offsetof(Logbook,sorties)==7)?1:-1];
+static Journal pilot = {0x53470003, sizeof(Logbook), offsetof(Logbook,sorties), {"DSS_LOG_A", "DSS_LOG_B"}};
+/* Cold BIOS storage in the Saturn's other 1 MiB work-RAM bank, not the
+   fast executable/VDP1 staging bank. The upper 128 KiB of LWRAM belong
+   to SatLink; no program sections or DMA buffers occupy this reservation. */
+typedef struct { Uint32 library[4096], work[2078]; } BackupWork;
+#define BUP_RAM ((BackupWork *)0x00240000)
+typedef char BackupBounds[(0x00240000+sizeof(BackupWork)<=0x002e0000)?1:-1];
 static BupConfig devices[3];
 static int ready;
 static void init(void) {
     if (ready)
         return;
     slResetDisableWait();
-    BUP_Init(library, work, devices);
+    BUP_Init(BUP_RAM->library, BUP_RAM->work, devices);
     slResetEnableWait();
     ready = 1;
 }
@@ -36,7 +42,8 @@ static int readSlot(Journal *j, int slot) {
     if ((bytes != j->bytes && bytes != j->oldBytes) ||
         BUP_Read(0, j->names[slot], (Uint8 *)&record)) return 0;
     if ((record.h.version != j->version || bytes != j->bytes) &&
-        (record.h.version != j->version-1 || bytes != j->oldBytes)) return 0;
+        !(bytes==j->oldBytes && (record.h.version==j->version-1 ||
+          (j==&pilot && record.h.version==0x53470001)))) return 0;
     return record.h.checksum == checksum(bytes);
 }
 static int newest(Journal *j, Uint32 *serial) {
@@ -83,7 +90,9 @@ char *saveLog(void) { return store(&pilot); }
 void loadLog(void) {
     if (fetch(&pilot)) {
         logbook = record.body.book;
-        if (record.h.version != pilot.version)
+        if (record.h.version!=pilot.version)
+            for (int i=0;i<3;i++) logbook.sorties[i]=0;
+        if (record.h.version==0x53470001)
             for (int i=0;i<3;i++) if (logbook.lastPort[i]==5) logbook.lastPort[i]=ANCHORAGE;
     }
 }

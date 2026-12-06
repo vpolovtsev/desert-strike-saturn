@@ -21,7 +21,7 @@ BLOCK = 64
 IMAGE_SIZE = 32768
 JOURNALS = {
     "match": (0x44530003, ("DSSTRIKE_A", "DSSTRIKE_B")),
-    "pilot": (0x53470002, ("DSS_LOG_A", "DSS_LOG_B")),
+    "pilot": (0x53470003, ("DSS_LOG_A", "DSS_LOG_B")),
 }
 EXTENSIONS = {".bkr", ".bcr", ".smpc"}
 
@@ -90,8 +90,8 @@ def inspect(image, journal):
             fail(f"missing generation {name}")
         positions, data = entries[name]
         stored_version, serial, stored_checksum = struct.unpack_from(">III", data)
-        expected_size = {"match": (3208, 3232), "pilot": (7, 7)}[journal]
-        if stored_version not in (version-1, version) or len(data)-12 != expected_size[stored_version-version+1]:
+        sizes = {version: 3232, version-1: 3208} if journal == "match" else {version:10, version-1:7, version-2:7}
+        if sizes.get(stored_version) != len(data)-12:
             fail(f"{name}: unknown payload or version 0x{stored_version:08x}")
         checksum = 2166136261 ^ stored_version
         for byte in data[12:]:

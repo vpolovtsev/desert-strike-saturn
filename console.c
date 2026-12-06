@@ -1,6 +1,7 @@
 #include "chassis_art.h"
 #include "cockpit.h"
 #include "typography.h"
+#include "tactics.h"
 
 extern const unsigned char fieldForts[];
 
@@ -293,12 +294,15 @@ void meter(int x, int y, int w, int value, int max, int color) {
             pixel(x + i, y + j, i % 8 == 7 ? palettes[theme].paper
                   : i < filled ? color : palettes[theme].edge);
 }
+static const Uint16 *allyPalette(int race,int kind,int variant) {
+    return (game.kits&ACE_LICENSE) && !kind && !variant ? acePalette(race) : unitPalette(race,kind,variant);
+}
 void portrait(int race, int kind, int variant) {
     int key = chassisIndex(race,kind)*2 + variant;
     if (portraitKey == key)
         return;
     portraitKey = key;
-    const Uint16 *clut = unitPalette(race,kind,variant);
+    const Uint16 *clut = allyPalette(race,kind,variant);
     const unsigned char *src = (const unsigned char *)loadFieldPose(chassisPalette(race,kind),0);
     for (int y = 0; y < 32; y++)
         for (int x = 0; x < 39; x++) {
@@ -317,7 +321,7 @@ void armoryCard(int race, int kind, int variant, int view, int pose) {
     if (!changed && cardPose == image) return;
     portraitKey = key;
     cardPose = image;
-    const Uint16 *clut = unitPalette(race,kind,variant);
+    const Uint16 *clut = allyPalette(race,kind,variant);
     const unsigned char *src;
     if (view) {
         const unsigned char *p = (const unsigned char *)studioViews +
@@ -360,7 +364,7 @@ void worksStudy(int race, int item, int kind, int variant) {
         const unsigned char *record = (const unsigned char *)studioViews +
             studioViews[chassisIndex(race,kind)*4];
         unpackCel(record, celScratch, 96 * 80 / 2);
-        clut = unitPalette(race,kind,variant);
+        clut = allyPalette(race,kind,variant);
         src = (const unsigned char *)celScratch;
         width = 96; height = 80;
     }
@@ -437,26 +441,30 @@ void radar(void) {
     enum { W=66, H=29 };
     static Uint32 last[3][W];
     Uint32 mask[2][W] = {{0}};
-    int left=(camera-82)*W/LENGTH, right=(camera+82)*W/LENGTH;
+    int expedition=game.mission==-2, length=expedition?TAC_LENGTH:LENGTH;
+    int left=(camera-82)*W/length, right=(camera+82)*W/length;
     if (left<0) left=0;
     if (right>=W) right=W-1;
     for (int s=0;s<2;s++) {
         int gate=s?W-4:1;
-        mask[s][gate]=mask[s][gate+1]=mask[s][gate+2]=31u<<12;
+        if (!expedition) mask[s][gate]=mask[s][gate+1]=mask[s][gate+2]=31u<<12;
         for (int i=0;i<game.count[s];i++) {
             Vehicle *v=&game.field[s][i];
             if (v->hp<=0) continue;
-            int x=v->position.u*(W-2)/LENGTH, y=v->position.v*(H-2)/WIDTH;
+            int x=v->position.u*(W-2)/length, y=v->position.v*(H-2)/WIDTH;
             if (x<0) x=0; else if (x>W-2) x=W-2;
             if (y<0) y=0; else if (y>H-2) y=H-2;
             Uint32 bits=3u<<y;
             mask[s][x]|=bits; mask[s][x+1]|=bits;
         }
     }
+    int targetX=expedition?tac.site.u*(W-2)/TAC_LENGTH:-3;
+    Uint32 targetY=expedition?7u<<(tac.site.v*(H-3)/WIDTH):0;
     const Uint32 all=(1u<<H)-1;
     for (int x=0;x<W;x++) {
         Uint32 a=mask[0][x], b=mask[1][x];
         Uint32 view=(x==left || x==right) ? all : x>left && x<right ? (1u<<(H-1))|1u : 0;
+        if (x>=targetX && x<=targetX+2) view |= targetY;
         Uint32 dirty=radarFresh ? all : (a^last[0][x])|(b^last[1][x])|(view^last[2][x]);
         last[0][x]=a; last[1][x]=b; last[2][x]=view;
         for (int y=0;dirty;y++,dirty>>=1,a>>=1,b>>=1,view>>=1) if (dirty & 1u) {

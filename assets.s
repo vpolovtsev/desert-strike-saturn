@@ -63,3 +63,7 @@ _yardMaterials:
     .global _fleetOrbits
 _fleetOrbits:
     .incbin "assets/fleet-orbits.bin"
+    .align 2
+    .global _ordnanceAtlas
+_ordnanceAtlas:
+    .incbin "assets/ordnance.bin"

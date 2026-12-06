@@ -1,4 +1,5 @@
 #include "battle.h"
+#include "tactics.h"
 Match game;
 unsigned char pursuing[2][MAX_UNITS];
 char *factions[] = {"Meridian Union", "Aurelian Court", "Marrow Choir"};
@@ -53,10 +54,21 @@ static int fleetCycle(int race, int kind, int variant, int rank) {
     int cycle = stat(race, kind, variant, 4) - 2 * rank;
     return cycle < 6 ? 6 : cycle;
 }
+static int ace(int side,int kind,int variant) {
+    return !side && !kind && !variant && (game.kits&ACE_LICENSE) && game.mission!=-2;
+}
+static int currentHull(int side,int kind,int variant) {
+    return fleetHull(game.race[side],kind,variant,game.tech[side][0])+2*ace(side,kind,variant);
+}
+static int currentShot(int side,int kind,int variant) {
+    return stat(game.race[side],kind,variant,2)+ace(side,kind,variant);
+}
 Ratings fleetRatings(int side, int kind, int variant) {
     int race = game.race[side];
-    Ratings r = ratings(race, kind, variant);
-    r.hull = fleetHull(race, kind, variant, game.tech[side][0]);
+    Ratings r;
+    r.hull = currentHull(side,kind,variant);
+    r.shot = currentShot(side,kind,variant);
+    r.reach = stat(race,kind,variant,3);
     r.cycle = fleetCycle(race, kind, variant, game.tech[side][1]);
     return r;
 }
@@ -95,7 +107,7 @@ WorkStats workStats(int side, int item, int kind, int variant) {
         result.now[0] = result.next[0] = r.hull;
         result.now[1] = result.next[1] = r.cycle;
         result.now[2] = result.next[2] = r.shot;
-        if (item == 3) result.next[0] = fleetHull(race, kind, variant, next);
+        if (item == 3) result.next[0] = r.hull + 2 * (next - rank);
         else result.next[1] = fleetCycle(race, kind, variant, next);
     }
     return result;
@@ -157,7 +169,7 @@ static void deploy(void) {
                     v.position.v += n ? 3 : -3;
                 v.kind = k;
                 v.variant = slot.variant;
-                v.hp = fleetHull(race, k, slot.variant, game.tech[s][0]);
+                v.hp = fleetRatings(s, k, slot.variant).hull;
                 v.facing = s * 4;
                 v.shield = race == 1 && k == 0 ? (slot.variant ? 8 : 4) : 0;
                 v.aim = v.position;
@@ -361,7 +373,7 @@ static int closest(int s, Point p) {
 static void hitUnit(int s, int i, int target, int *damage) {
     Vehicle *v = &game.field[s][i];
     int race = game.race[s], k = v->kind;
-    int power = stat(race, k, v->variant, 2);
+    int power = currentShot(s,k,v->variant);
     Vehicle *victim = &game.field[1 - s][target];
     if (race == 1 && k == 2 && v->volleys % 3 == 0) power += 4;
     if (race == 1 && k == 4 && (victim->shield > 0 ||
@@ -488,7 +500,7 @@ void battle(void) {
             if (v->flash)
                 v->flash--;
             if (race == 2 && k == 1 && !(game.tick % 65) &&
-                v->hp < fleetHull(race, k, v->variant, game.tech[s][0]))
+                v->hp < fleetRatings(s, k, v->variant).hull)
                 v->hp++;
             int j = nearest[s][i];
             Point goal = j < 0 ? building(enemy, tier) : game.field[enemy][j].position;
@@ -514,8 +526,7 @@ void battle(void) {
                         if (race == 1) {
                             if (ally->shield < 6) shielding[s][a] += 2 + v->variant;
                         } else {
-                            int deficit = fleetHull(race, ally->kind, ally->variant,
-                                                    game.tech[s][0]) - ally->hp;
+                            int deficit = currentHull(s,ally->kind,ally->variant) - ally->hp;
                             if (deficit <= 0) continue;
                             if (race == 2) healing[s][a] += 1 + v->variant;
                             else if (deficit > missing) { best = a; missing = deficit; }
@@ -531,7 +542,7 @@ void battle(void) {
                         bonus += (v->volleys < 4 ? v->volleys : 4) + 2 * v->variant;
                     if (race == 2 && k == 4 && v->volleys % 3 == 0)
                         bonus += 4 + 2 * v->variant;
-                    siege[enemy][tier] += stat(race, k, v->variant, 2) + bonus;
+                    siege[enemy][tier] += currentShot(s,k,v->variant) + bonus;
                     if (game.mission == 6) game.seals[s]++;
                     damage[s][i] += 90;
                 }
@@ -545,9 +556,11 @@ void battle(void) {
             Vehicle *v = &game.field[s][i];
             if (v->hp <= 0)
                 continue;
-            int maxhp = fleetHull(game.race[s], v->kind, v->variant, game.tech[s][0]);
-            v->hp += healing[s][i];
-            if (healing[s][i] && v->hp > maxhp) v->hp = maxhp;
+            if (healing[s][i]) {
+                int maxhp = currentHull(s,v->kind,v->variant);
+                v->hp += healing[s][i];
+                if (v->hp > maxhp) v->hp = maxhp;
+            }
             v->shield += shielding[s][i];
             if (shielding[s][i] && v->shield > 6) v->shield = 6;
             int hit = damage[s][i], absorb = v->shield < hit ? v->shield : hit;

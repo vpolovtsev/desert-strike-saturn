@@ -1,0 +1,34 @@
+# Only input goes to the game. The debugger snapshot is read-only telemetry;
+# it is never loaded, patched, or copied back into the emulator's state dir.
+function Invoke-Flight([string]$id) {
+    if ($id -notmatch '^r([012])-c([012])$') { throw "Invalid flight $id" }
+    $fleet=[int]$Matches[1]; $chapter=[int]$Matches[2]
+    $previousStage=-1; $previousLead=-1; $engaged=$false
+    $rec=Join-Path $run "$id.jsonl"; $probe=Join-Path $Project 'tools/flight_probe.py'
+    # Packaged proof can ship its matching map beside the CUE, even after a rebuild.
+    $linkMap=[IO.Path]::ChangeExtension($Cue,'map')
+    if (!(Test-Path -LiteralPath $linkMap)) { throw "Missing link map for captured disc: $linkMap" }
+    for ($i=0;$i -lt 60;$i++) {
+        Save-State 'flight-sample'
+        $row=& python $probe (Join-Path $run 'flight-sample.mc0') $linkMap
+        if ($LASTEXITCODE) { throw "Unable to read $id snapshot" }
+        Add-Content -LiteralPath $rec -Value $row -Encoding ascii
+        $p=$row | ConvertFrom-Json
+        if ($p.race -ne $fleet -or $p.chapter -ne $chapter) { throw "Wrong mission in $id : $row" }
+        if ($p.result) {
+            Wait-Emulation 900; Save-Frame "$id-debrief"
+            if ($p.result -ne 1) { throw "Expedition lost: $id : $row" }
+            return
+        }
+        if ($p.tac_stage -ne $previousStage -or $p.lead -ne $previousLead) {
+            if ($p.tac_stage -ne $previousStage) { Save-Frame ("$id-site"+$p.tac_stage) }
+            Press-Key 'C'; $previousStage=$p.tac_stage; $previousLead=$p.lead
+        }
+        if ($p.nearby -and !$p.pulse) { Press-Key 'A' }
+        if ($p.nearby -and !$engaged) { Save-Frame "$id-contact"; $engaged=$true }
+        # Short pushes near the next engagement leave time to use an ability.
+        $span=[Math]::Abs($p.site.u-$p.ship.u)
+        if ($span -gt 180) { Press-Key 'FAST' 700 } else { Press-Key 'FAST' 380 }
+    }
+    throw "Flight did not reach extraction: $id; inspect $rec"
+}

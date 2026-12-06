@@ -1,0 +1,9 @@
+[
+  {"wait_ms":14000,"key":"START"}, {"key":"Y","capture":"desk"},
+  {"key":"RIGHT"}, {"key":"A","capture":"locked"}, {"key":"LEFT"},
+  {"key":"A","wait_ms":450}, {"wait_ms":500,"capture":"landing"},
+  {"key":"RIGHT","hold_ms":1200}, {"key":"UP","hold_ms":350},
+  {"key":"B","capture":"helm","state":"helm"}, {"key":"START","capture":"paused"},
+  {"key":"START"}, {"key":"A"}, {"key":"C"},
+  {"key":"FAST","hold_ms":2800}, {"capture":"signal","state":"signal"}
+]
