@@ -16,13 +16,15 @@ void bridgeInstruments(int race);
 void prepareHud(void);
 void groundLight(Point floor,int race,int radius);
 extern int camera, cameraV;
-void hideHudForRebuild(void);
+void holdHudForRebuild(void);
 void art(int id);
+/* Select menu compositing for the next presentation, independently of art. */
+void menuAlpha(int active);
 void landscape(int site,int locale);
 /* Step is 0..43+stamp count; the final value means the plane is ready. */
 extern int reliefStageSite, reliefStageBiome, reliefStageStep;
 void landscapePrewarm(int site,int biome);
-void backdropMotion(unsigned frame,int inField);
+void backdropMotion(unsigned frame);
 void present(void);
 void paintUnits(void);
 void arena(unsigned frame);
@@ -47,6 +49,6 @@ void radar(void);
 void effectsInit(void);
 void effectsBefore(void);
 void effectsAfter(void);
-void effectsDraw(void);
+void effectsDraw(int advance);
 void commandKeys(int engaged);
 #endif

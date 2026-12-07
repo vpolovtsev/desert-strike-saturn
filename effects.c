@@ -280,7 +280,7 @@ void effectsAfter(void) {
             shotDelay=5;
         }
 }
-void effectsDraw(void) {
+void effectsDraw(int advance) {
     for (int i=0; i<LIMIT; i++) {
         Effect *q=&effects[i];
         Point world, p;
@@ -324,6 +324,9 @@ void effectsDraw(void) {
             }
             slSetSprite(&sprite,(depthAt(world)-8)*65536);
         }
+        /* A held glass overlay resubmits the same shot without moving it,
+           consuming it or stamping another crater. */
+        if (!advance) continue;
         q->u+=q->du; q->v+=q->dv;
         if (++q->age>=q->life) {
             if (q->type==TRAVEL) {

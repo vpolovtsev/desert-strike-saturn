@@ -21,7 +21,7 @@ static int previousKind, previousVariant;
 static int armoryView, dossierDirty;
 static int reveal;
 static const char *message = "";
-static unsigned frame,registryStart;
+static unsigned frame,registryStart,heldFrame;
 static int follow,panSpeed;
 static int selected,wing,attached;
 static Point cursor;
@@ -63,14 +63,27 @@ static enum Screen expeditionReturn;
 static unsigned resultStart;
 
 static void change(enum Screen next) {
-    slScrPosNbg0(0,0);
-    slScrWindowModeNbg0(0);
     screen = next;
+    menuAlpha(next==FLEET || next==CHART || next==BRIEF ||
+              next==LOADOUT || next==WORKS || next==COMMAND || next==RESULT);
     choice = 0;
     dossierDirty = 1;
     message = "";
     cockpitFaction(race);
     clearText();
+    slScrPosNbg0(0,0);
+    slScrWindowModeNbg0(0);
+}
+/* NBG0 is the instrument glass, not a replacement for the VDP1 scene.
+   Resubmit the held world even on the sync which pins the outgoing HUD. */
+static void heldWorld(void) {
+    backdropMotion(heldFrame);
+    arena(heldFrame);
+    effectsDraw(0);
+}
+static void fieldOverlay(enum Screen next) {
+    heldWorld();
+    change(next);
 }
 static void enterField(void) {
     race = game.race[0];
@@ -164,14 +177,15 @@ static void cameraInput(Uint16 down, Uint16 press) {
     camera+=panSpeed;
 }
 static void fleet(void) {
-    registryStart=frame;
-    change(FLEET);
+    if (screen==EXPEDITION) fleetShip(race,frame-registryStart);
+    else registryStart=frame;
     art(7+race);
+    change(FLEET);
     musicPlay(0);
 }
 static void chart(int selectNext) {
-    change(CHART);
     art(ART_CHART+race);
+    change(CHART);
     musicPlay(0);
     if (selectNext) {
         node = dock < PORTS ? dock : 0;
@@ -189,6 +203,10 @@ static void toggleGuide(void) {
     writeLog();
     if (!dirtyLog) message = ""; /* Show the new channel state, not a generic save toast. */
 }
+static void landedWorld(void) {
+    arena(frame);
+    transitLanding(race,90,FIELD_WIDTH/2,LANDING_FRAMES);
+}
 static void briefing(void) {
     dock = node;
     manual = 0;
@@ -196,8 +214,7 @@ static void briefing(void) {
     /* The HUD handoff synchronizes once before painting. Give that
        presentation the landed world too; an empty list blinks every actor
        out of an otherwise continuous camera shot. */
-    arena(frame);
-    transitLanding(race,90,FIELD_WIDTH/2,LANDING_FRAMES);
+    landedWorld();
     change(BRIEF);
 }
 static void beginLanding(void) {
@@ -218,12 +235,13 @@ static void beginFlight(void) {
 }
 static void startReel(int scene, int preview) {
     reel=scene; reelPreview=preview; travel=0;
-    change(CINEMA);
     art(scene?6:race?9+race:5);
+    change(CINEMA);
     playFx(scene?SFX_CONFIRM:SFX_LATCH+race*2);
 }
 static void deployOperation(void) {
     /* The operation was prepared before the terrain approach. */
+    landedWorld();
     enterField();
     reveal=REVEAL_FRAMES;
 }
@@ -244,7 +262,11 @@ static void control(Uint16 down, Uint16 press) {
         return;
     }
     if ((screen==FLEET || screen==CHART) && (press&PER_DGT_TY)) {
-        expeditionReturn=screen; change(EXPEDITION); expeditionOpen(race); return;
+        expeditionReturn=screen;
+        art(7+race);
+        if (screen==FLEET) fleetShip(race,frame-registryStart);
+        else registryStart=frame;
+        change(EXPEDITION); expeditionOpen(race,registryStart); return;
     }
     if (screen == TITLE) {
         if (press & PER_DGT_ST) fleet();
@@ -253,7 +275,6 @@ static void control(Uint16 down, Uint16 press) {
         if (press & (PER_DGT_KL | PER_DGT_KR)) {
             race = (race + ((press & PER_DGT_KR) ? 1 : 2)) % 3;
             cockpitFaction(race);
-            clearText();
             registryStart=frame;
             art(7+race);
             message = "";
@@ -306,8 +327,8 @@ static void control(Uint16 down, Uint16 press) {
             if (press & PER_DGT_ST) return;
         }
         if (press & PER_DGT_TB) chart(0);
-        else if (press & PER_DGT_TX) { toggleGuide(); manual = 0; clearText(); }
-        else if (guidance(race) && (press & PER_DGT_TC)) { manual = !manual; clearText(); }
+        else if (press & PER_DGT_TX) { toggleGuide(); manual=0; landedWorld(); clearText(); }
+        else if (guidance(race) && (press & PER_DGT_TC)) { manual=!manual; landedWorld(); clearText(); }
         else if (press & (PER_DGT_TA | PER_DGT_ST)) {
             deployOperation();
         }
@@ -326,7 +347,7 @@ static void control(Uint16 down, Uint16 press) {
             if (press & PER_DGT_ST) return;
         }
         if ((press & PER_DGT_TY) || (game.fighting && (press & PER_DGT_ST))) {
-            change(COMMAND);
+            fieldOverlay(COMMAND);
             return;
         }
         if (skirmish && game.fighting) helm(down,press);
@@ -336,6 +357,8 @@ static void control(Uint16 down, Uint16 press) {
             battle();
             effectsAfter();
             if (!game.fighting) {
+                heldFrame=frame;
+                heldWorld();
                 int result = outcome();
                 if (result) {
                     resultStart=frame; change(RESULT);
@@ -355,11 +378,11 @@ static void control(Uint16 down, Uint16 press) {
                 previousKind = kind;
                 previousVariant = variant;
                 armoryView = 1;
-                change(LOADOUT);
+                fieldOverlay(LOADOUT);
                 return;
             }
             if (press & PER_DGT_TX) {
-                change(WORKS);
+                fieldOverlay(WORKS);
                 return;
             }
             if (press & PER_DGT_KL && column > 0)
@@ -419,7 +442,7 @@ static void control(Uint16 down, Uint16 press) {
                 kind = previousKind;
                 variant = previousVariant;
             }
-            change(FIELD);
+            fieldOverlay(FIELD);
             message = variant ? kitInfo[race][kind] : units[race][kind].ability;
         }
     } else if (screen == WORKS || screen == COMMAND) {
@@ -430,14 +453,14 @@ static void control(Uint16 down, Uint16 press) {
         if (press & PER_DGT_KD)
             choice = (choice + 1) % n;
         if (press & (PER_DGT_TB | PER_DGT_TY)) {
-            change(FIELD);
+            fieldOverlay(FIELD);
             return;
         }
         if (press & PER_DGT_TA) {
             if (screen == WORKS)
                 message = improve(0, choice);
             else if (choice == 0)
-                change(FIELD);
+                fieldOverlay(FIELD);
             else if (choice == 1)
                 message = saveMatch();
             else if (choice == 2)
@@ -671,7 +694,7 @@ static void procurement(void) {
     static const char *const statName[][3]={{"Hull","Shot","Reach"},{"Wave pay","",""},{"Hull","Cycle","Shot"}};
     static const int statIcon[][3]={{GAUGE_HULL,GAUGE_SHOT,GAUGE_REACH},
         {GAUGE_CREDIT,-1,-1},{GAUGE_HULL,GAUGE_CYCLE,GAUGE_SHOT}};
-    static const int statScale[][3]={{32,10,60},{16,1,1},{32,50,10}};
+    static const int statScale[][3]={{32,10,60},{16,0,0},{32,50,10}};
     int group=choice<2?0:choice==2?1:2;
     const char *const *names=statName[group];
     left(156,101,73,UI_LABEL,"EFFECT"); right(223,101,30,UI_LABEL,"NOW"); right(266,101,38,UI_LABEL,max?"AT MAX":"NEXT");
@@ -754,7 +777,8 @@ static void draw(void) {
     if (screen==BRIDGE || screen==FLIGHT ||
         (screen==CINEMA && !reel && !reelPreview))
         landscapePrewarm(race*PORTS+node,theaterFor(race,node));
-    backdropMotion(frame,screen==FIELD || screen==RESULT || screen==EXPEDITION || screen==LANDING || screen==BRIEF);
+    if (screen==COMMAND || screen==LOADOUT || screen==WORKS) heldWorld();
+    else if (screen!=EXPEDITION) backdropMotion(frame);
     switch (screen) {
     case EXPEDITION: expeditionDraw(frame); break;
     case TITLE:
@@ -772,22 +796,22 @@ static void draw(void) {
         right(150,207,158,UI_HINT,"Start / Skip landing");
         break;
     case BRIEF:
-        arena(frame);
-        transitLanding(race,90,FIELD_WIDTH/2,LANDING_FRAMES);
+        landedWorld();
         drawReveal();
         transmission();
         break;
     case CINEMA: flightDeck();break;
     case LOADOUT: armory();break;
     case FIELD:
+        heldFrame=frame;
         arena(frame);
         drawReveal();
         if (!game.fighting) deploymentGrid(column,row,kind,variant,moving);
         else if (skirmish) fieldCursor(cursor,selected,wing);
-        effectsDraw();hud();
+        effectsDraw(1);hud();
         break;
     case RESULT: {
-        arena(frame); effectsDraw();
+        arena(frame); effectsDraw(1);
         if (frame-resultStart<24) break;
         int win=outcome()==1;
         box(14,54,292,121);cockpitSeal(25,62);

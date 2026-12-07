@@ -1,6 +1,6 @@
 # Desert Strike Saturn — The Signal Run: Black Iris
 
-Extract **`build/Desert-Strike-Triptych.zip`** and launch **`game.cue`** with its ISO and seven WAVs alongside it, or use `play.cmd`. Start → choose a fleet. **Y** at the registry or chart opens the nine Prism Front expeditions. Start at the registry opens that fleet's campaign map; Up/Down selects free skirmish and Z replays the carrier launch.
+Extract **`build/Desert-Strike-Looking-Glass.zip`** and launch **`game.cue`** with its ISO and seven WAVs alongside it, or use `play.cmd`. Start → choose a fleet. **Y** at the registry or chart opens the nine Prism Front expeditions. Start at the registry opens that fleet's campaign map; Up/Down selects free skirmish and Z replays the carrier launch.
 
 ## Playable state
 
@@ -9,6 +9,14 @@ Extract **`build/Desert-Strike-Triptych.zip`** and launch **`game.cue`** with it
 - The north Mesa berm protects against ranged damage, the Vault midline accelerates volleys, and Fen shoals slow heavy frames. An uncontested neutral transponder banks two requisition. The fallback skirmish drain ends late stalemates.
 - Launch and extraction are real-time VDP1 sequences over four VDP2 orbital skies. Original oscillator score *Event Horizon* is CD track 08.
 - Battle v4 is **3,392 bytes**: v3's complete 3,232-byte prefix plus 40 pairs of order coordinates. V2 and v3 purchases each receive a disjoint 2×2 bay; an in-progress encounter translates intact rather than pulling units apart to their new homes. Pilot v3 and its two generations are independent. Prototype v1 battles remain incompatible.
+
+## Looking Glass pressing
+
+- VDP2 mixes menus at 28:4 over the actual ship, landscape or fight. The live HUD, title and cinematics retain their contrast. Opening Command mid-volley holds units, weapon effects and camera together; closing resumes the same fight. The expedition desk and registry share the carrier pose. Base Works no longer draws empty comparison bars for single-stat purchases.
+- For cuts over the same scene, NBG0 holds the outgoing menu as 1,120 indexed cells in its RGB bitmap's unused margin while the next panel is painted. The map is at VDP2 `0x78000`, palette at CRAM `0x300`, temporary reverse lookup at low RAM `0x00248000`. No extra screen-sized framebuffer. Authored interface pigments must fit the 255 nontransparent colors of the shutter.
+- `dev.cmd test`, the native typography regression and `dev.cmd build` passed. `__bend=0x060BB424`; **19,420 bytes** to `WORK_AREA`. 25 packed sizes, 22 VDP1 ranges and seven audio tracks checked. The nine extracted ZIP members matched the build. SHA-256 `f73d53f7d688b8e147bc8f14d00f822d189430ce6862c986bc560ada2c098499`.
+- Packaged-CUE proof under `build/qa/looking-glass/`: `menu-proof.json` covers 21 menu/HUD states and five selection changes. All 12 registry/chart masthead captions matched the authored glyphs with opposing margins within one pixel. Across 202 consecutive scanouts spanning Command open and close, neither cut showed a missing or partial HUD. The encoded outgoing Command page matched all 71,680 originals. `native-menus.png` shows the actual raster.
+- `hold-proof.json`: 21 unit-body submissions, 10 live effects held at tick 58, all 2,573 sampled sprite-backed glass pixels matched the mixer and all 71,680 paused pixels stayed put. `journey-states.json` and `dispatch-status.png` cover dispatch, reference manual, expedition pause/resume and an earned victory. No physical Saturn/CRT sign-off.
 
 ## Triptych pressing
 

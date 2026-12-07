@@ -31,24 +31,6 @@ static void stroke(int x, int y, int u, int v, Uint16 color) {
     slSetSprite(&p, 511 * 65536);
 }
 
-static void theaterSky(int biome,unsigned t) {
-    int x=drift(t,2,118), far=drift(t,4,163);
-    if (biome==0) {
-        sprite(DUST,far,49,98,19,4,0,0,511);
-        sprite(DUST,far-148,55,67,12,2,0,1,511);
-        sprite(TENDER,x,39+triangle(t>>2)/16,41,18,0,0,0,510);
-        sprite(TENDER,x+49,37,24,11,0,0,0,510);
-    } else if (biome==1) {
-        int billow=triangle(t>>1);
-        sprite(VEIL,far-21,36,74,16+billow/12,6+billow/8,0,0,511);
-        sprite(GLIDER,x,55+triangle(t>>1)/6,38+billow/8,22,2,billow/14,0,510);
-        sprite(GLIDER,x+36,47+triangle(t/2+34)/8,22,13,1,-1,0,510);
-    } else {
-        sprite(SEED,far-62,45+triangle(t>>2)/6,28,23,triangle(t)/16,0,1,511);
-        sprite(SEED,x,38+triangle(t>>1)/5,48,31,triangle(t>>1)/8,1,0,510);
-        sprite(MOTHS,x+51,62+triangle(t+27)/8,36,13,1,triangle(t)/11,0,510);
-    }
-}
 /* A local flight line, not a horizon fixed to screen Y. A pattern repeats
    every 512 world units, the same interval as the noninteractive settlement. */
 static void fieldTraffic(int biome,unsigned t,int view) {
@@ -69,7 +51,7 @@ static void stars(unsigned t) {
         if (c>=8) stroke(x,yy[i]-1,x,yy[i]+1,RGB(16,20,25));
     }
 }
-void atmosphere(int artId,unsigned frame,int camera,int activeField) {
+void atmosphere(int artId,unsigned frame,int camera) {
     static int last=-1,resident;
     static unsigned since;
     if (last!=artId) { last=artId; since=frame; }
@@ -81,8 +63,7 @@ void atmosphere(int artId,unsigned frame,int camera,int activeField) {
     }
     unsigned t=frame-since;
     if (artId<=3) {
-        if (activeField) fieldTraffic(artId-1,t,camera);
-        else theaterSky(artId-1,t);
+        fieldTraffic(artId-1,t,camera);
     } else if (artId==6) {
         /* Luminous knots follow the plate's inclined accretion band. No opaque
            geometry over the dark event horizon: the far arc passes behind it. */

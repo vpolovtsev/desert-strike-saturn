@@ -15,6 +15,7 @@ enum { DESK, LIVE, SUSPENDED, DEBRIEF };
 static int mode, fleet, chapter, course, result;
 static int lastCharge;
 static int reveal;
+static unsigned fieldFrame, berthStart;
 static const char *notice;
 typedef struct { const char *call, *signal, *task, *type, *action, *payoff; } Dispatch;
 static const Dispatch orders[3][3] = {
@@ -33,12 +34,22 @@ static const char *const skill[]={"Field repair", "Prism ward", "Brood rupture"}
 static void box(int x,int y,int w,int h) { panel(x,y,w,h,accent[fleet]); }
 static void text(int x,int y,int w,int role,const char *s) { uiText(x,y,w,role,UI_LEFT,s); }
 static void label(int x,int y,int w,int h,int role,const char *s) { uiCaption(x,y,w,h,role,s); }
-static void page(int next) { mode=next; notice=0; lastCharge=-1; clearText(); }
+static void page(int next) {
+    /* clearText latches one presentation before the new panels are painted. */
+    if ((mode==LIVE && next==SUSPENDED) || (mode==SUSPENDED && next==LIVE)) {
+        backdropMotion(fieldFrame); arena(fieldFrame); effectsDraw(0);
+    }
+    mode=next; notice=0; lastCharge=-1;
+    menuAlpha(next!=LIVE);
+    clearText();
+}
 static void desk(void) {
     chapter=expeditionRank(fleet); if (chapter>2) chapter=2;
-    page(DESK); art(7+fleet); musicPlay(0);
+    art(7+fleet); page(DESK); musicPlay(0);
 }
-void expeditionOpen(int race) { fleet=race; desk(); }
+void expeditionOpen(int race,unsigned berthEpoch) {
+    fleet=race; berthStart=berthEpoch; desk();
+}
 static void launch(void) {
     tacStart(fleet,chapter); course=0; result=0;
     camera=game.field[0][tac.lead].position.u;
@@ -128,9 +139,11 @@ static void telemetry(void) {
     label(6,205,308,17,UI_HINT,"D-pad helm    A ability    B lead    C order    Start pause");
 }
 void expeditionDraw(unsigned frame) {
-    if (mode==DESK) { fleetShip(fleet,frame); catalog(); return; }
-    arena(frame);
-    if (mode!=SUSPENDED) effectsDraw();
+    if (mode!=SUSPENDED) fieldFrame=frame;
+    backdropMotion(fieldFrame);
+    if (mode==DESK) { fleetShip(fleet,frame-berthStart); catalog(); return; }
+    arena(fieldFrame);
+    effectsDraw(mode!=SUSPENDED);
     if (mode==LIVE) { telemetry(); return; }
     if (mode==DEBRIEF && reveal>0) { reveal--; return; }
     box(12,60,296,108); cockpitSeal(22,69);

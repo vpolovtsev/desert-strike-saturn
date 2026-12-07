@@ -4,7 +4,7 @@
 
 ## Play
 
-Run `play.cmd` on Windows, or extract `build/Desert-Strike-Triptych.zip` and open **`game.cue`** in a Saturn emulator. Keep the ISO and **seven** numbered WAVs alongside it. Opening the ISO alone omits the soundtrack.
+Run `play.cmd` on Windows, or extract `build/Desert-Strike-Looking-Glass.zip` and open **`game.cue`** in a Saturn emulator. Keep the ISO and **seven** numbered WAVs alongside it. Opening the ISO alone omits the soundtrack.
 
 Press **Start** at the title. **Left/Right** selects a fleet, **Up/Down** switches Campaign / Free Skirmish, **X** toggles that faction's guidance, and **C** restores the last battle checkpoint. In skirmish, shoulders choose the theater; every chassis and kit is available. In campaign, **Start** opens the navigation chart.
 
@@ -98,9 +98,11 @@ Copper Mesa has wind-cut benches and exposed shale; the Gilded Vault has chipped
 
 Sentries, batteries and command cores have two working poses and a separate wreck. Meridian emplacements carry rotating optics and paired coil rails; Court defenses suspend lenses inside open gilt arches; Choir batteries grow twin chimneys under a ribbed hive. A disabled defense stays on the field as broken hardware or shell. The midfield uplink changes its lens and corner lights from amber to friendly teal or hostile red. Ground shadows darken the actual terrain without covering team marks.
 
-VDP1 marks selected pixels for the VDP2 mixer rather than trying to read the terrain back into the sprite engine. Contact shadows, ground light, landing wash and the deployment grid mix with the actual pixel beneath them. Chassis, team marks and HUD lettering bypass the blend. See Sega's [sprite data layout](https://www.infochunk.com/saturn/segahtml_en/hard/vdp2/hon/p09_10.htm) and [normal color calculation](https://www.infochunk.com/saturn/segahtml_en/hard/vdp2/hon/p12_11.htm).
+VDP1 marks selected pixels for the VDP2 mixer rather than trying to read the terrain back into the sprite engine. Contact shadows, ground light, landing wash and the deployment grid mix with the actual pixel beneath them. Chassis, team marks and live battle telemetry stay opaque. See Sega's [sprite data layout](https://www.infochunk.com/saturn/segahtml_en/hard/vdp2/hon/p09_10.htm) and [normal color calculation](https://www.infochunk.com/saturn/segahtml_en/hard/vdp2/hon/p12_11.htm).
 
 The interface follows the commanded fleet, not the theater. Survey brass, Court gilt and Choir shellwork frame the same controls. Headings and button captions center on the lit pixels of each word, not its nominal character cells. Dialogue keeps a common left edge; prices and ranks line up on the right. Moving brackets mark the selected order or Base Works row.
+
+Menus are lightly tinted glass: VDP2 mixes **seven parts interface to one part scene**, including any ship or unit behind the lettering. The title, live HUD and cinematic rails do not use this blend. Open Command mid-volley and the shot, units and scenery hold their positions while you change orders; the armory view can still animate independently. Between two menus over the same scene, VDP2 displays the outgoing instruments from 8×8 cells in the bitmap’s unused right margin until the next panel is complete.
 
 Art recipes live under `tools/`. `ink_wing.py` packs the hand-drawn field poses, extra Meridian bearings and VRAM crop table. `wing_art.py` then `model_studio.py` produce the modeled armory studies under `build/candidates/`; those studies are not the field sprites. `field_forts.py`, `field_fittings.py`, `biome_props.py` and `landmarks.py` produce structures, uplinks, contact masks and shore scenery. `ordnance_art.py` writes the weapon bank and its contact sheet to `build/candidates/`. The cover illustration uses locally run [Z-Image-Turbo](https://huggingface.co/Tongyi-MAI/Z-Image-Turbo) (Apache-2.0 model). Normal builds use checked-in media and require no models or network.
 
@@ -129,6 +131,8 @@ Without the local QA harness, use `build.cmd`. From an MSVC developer prompt in 
 For the 3D geometry regression, start in the **project root**: `cl /nologo /O2 /std:c11 /Itests tests\geometry.c campaign.c /Fobuild\ /Fe:build\geometry-test.exe`, then `build\geometry-test.exe`. It reads the shipped chart fixes from `assets/route-atlas.bin`. To compare the Saturn draw list, export `build\geometry-test.exe --dump 1 0 build\court.bin` (fleet 0–2; scene 0 launch, 1 extraction), save a Mednafen state during that launch with **F5**, then run `python tools/vdp1_proof.py path\to\game.mc0 build\court.bin`.
 
 `python tools/campaign_atlas.py` bakes the three paintings and their fixes together. `python tools/atlas_proof.py prepare` writes fresh-pilot and all-clear chart tours to `build/qa/atlas`. Run both from the extracted CUE with `tools/emulator.ps1`; seed only the latter with `groundglass_tour.py seed`. `python tools/atlas_proof.py prove FRESH_RUN CLEARED_RUN MATCHING_COFF` compares each installed chart with its source, checks the selected course and reticle against its destination, and checks the return from planetfall.
+
+For the menu raster check, record `tools/scenarios/menu-glass.json` with `tools/emulator.ps1 -VideoCapture` and run `python tools/menu_glass_proof.py RUN --coff MATCHING_COFF`. It checks mixed pixels, centered captions, the outgoing tile page and both directions of the combat/Command cut. For the paused firefight check, record `tools/scenarios/menu-salvo.json` with `-SeedSave` pointing to a live combat checkpoint (the Court mirror acting fixture works). Run `python tools/menu_hold_proof.py RUN MATCHING_COFF` to check simulation time, active shots, registered sprite colors and the native paused image.
 
 Run `python tools/field_proof.py RUN` on a `tools/scenarios/field-foundry.json` capture to compare visible forts, starter units and uplinks with the shipped palettes and cels. For a 40v40 mirror, record `tools/scenarios/crowd.json` with `-VideoCapture`, then run `python tools/formation_proof.py RUN`. It checks whether the submitted bodies reached the screen, not just whether their commands were queued.
 

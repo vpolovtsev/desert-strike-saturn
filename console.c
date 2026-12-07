@@ -270,7 +270,7 @@ static void install(Panel p) {
 
 static int hudClear;
 void clearText(void) {
-    hideHudForRebuild();
+    holdHudForRebuild();
     radarFresh = 1;
     panels = 0;
     portraitKey = -1;
@@ -282,7 +282,6 @@ void clearText(void) {
     focusW = 0;
     chartKey = -1;
     uiTypeReset();
-    slBitMapNbg0(COL_TYPE_32768, BM_512x256, (void *)VDP2_VRAM_B0);
     hudClear=1;   /* multiple invalidations during a cut need one clear */
 }
 void prepareHud(void) {
@@ -463,14 +462,13 @@ void worksStudy(int race, int item, int kind, int variant) {
 
 void comparisonBar(int x, int y, int w, int a, int b, int scale, int lowerBetter) {
     if (w <= 0) return;
+    if (scale<=0) { solid(x,y,w,5,palettes[theme].paper); return; }
     int worse = lowerBetter ? b > a : b < a;
     int oldWidth = 0, newWidth = 0;
-    if (scale > 0) {
-        if (a > scale) a = scale;
-        if (b > scale) b = scale;
-        if (a > 0) oldWidth = a * w / scale;
-        if (b > 0) newWidth = b * w / scale;
-    }
+    if (a > scale) a = scale;
+    if (b > scale) b = scale;
+    if (a > 0) oldWidth = a * w / scale;
+    if (b > 0) newWidth = b * w / scale;
     Uint16 proposed = worse ? palettes[theme].alert : accent[theme];
     solid(x, y, w, 5, palettes[theme].edge);
     solid(x, y + 2, w, 1, palettes[theme].paper);

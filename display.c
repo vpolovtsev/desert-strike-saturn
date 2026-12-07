@@ -146,17 +146,23 @@ static void reliefTransfer(void) {
         visibleRelief[y][x]=reliefGrid[y][x];
 }
 static int revealArt, revealHud;
+static int menuAlphaWanted, menuAlphaApplied, fieldGlassEnabled;
+void menuAlpha(int active) { menuAlphaWanted=active; }
+static void applyMenuAlpha(int active) {
+    if (active) slColRateNbg0(CLRate28_4);
+    slColorCalc(CC_RATE|CC_TOP|(fieldGlassEnabled?SPRON:0)|(active?NBG0ON:0));
+    menuAlphaApplied=active;
+}
 static unsigned phaseTick, phaseBank;
 /* SGL calls this after transferring its VDP2 scroll registers at VBlank. */
 static volatile unsigned phaseVblank;
 static unsigned phaseSelectedAt;
 static int phasePending;
 static void phaseTransferred(void) { ++phaseVblank; }
-void hideHudForRebuild(void) {
+#include "hud_shutter.inc"
+void holdHudForRebuild(void) {
     if (!revealArt && !revealHud) {
-        /* NBG0 has one bitmap, not two. Latch it off before the SH-2
-           clears it; NBG1 scenery and VDP1 sprites remain visible. */
-        slPriorityNbg0(0);
+        hudShutter();
         slSynch();
     }
     revealHud=1;
@@ -169,7 +175,8 @@ void landscape(int site,int locale) {
     art(1+locale);
 }
 static void fieldGlass(int active) {
-    if (!active) { slColorCalc(0); return; }
+    fieldGlassEnabled=active;
+    if (!active) { applyMenuAlpha(0); return; }
     /* VDP1 never sees NBG1 pixels. Leave a tagged CRAM pixel for VDP2
        to composite with the landscape after priority resolution. */
     slSpriteType(0);
@@ -181,7 +188,7 @@ static void fieldGlass(int active) {
     slColRateSpr2(CLRate17_15);
     slColRateSpr3(CLRate5_27);
     slColRateSpr4(CLRate24_8);
-    slColorCalc(CC_RATE|CC_TOP|SPRON);
+    applyMenuAlpha(0);
     volatile Uint16 *ink=(volatile Uint16 *)VDP2_COLRAM+0x280;
     ink[1]=RGB(1,2,4); ink[2]=RGB(16,27,28); ink[3]=RGB(26,28,24);
     ink[4]=RGB(31,18,6); ink[5]=RGB(10,25,31); ink[6]=RGB(13,31,15);
@@ -215,6 +222,9 @@ static void holdPicture(void) {
             for (int x=0;x<320;x++) if (!d[x]) d[x]=0x8000|line[(sx+x)&511];
         }
     }
+    /* The copied B0 is now the complete outgoing picture, not a panel.
+       Do not blend it with the incoming A0 while the latter is rebuilt. */
+    applyMenuAlpha(0);
     slPriorityNbg0(7);
     slSynch();   /* B0 is opaque before the first write to A0 */
 }
@@ -286,7 +296,7 @@ void art(int id) {
         clearText();
     }
 }
-void backdropMotion(unsigned frame,int inField) {
+void backdropMotion(unsigned frame) {
     if (currentArt>=ART_PHASE && currentArt<ART_PHASE+3) {
         /* Never overwrite a bank until a VBlank has transferred the last
            selection. If rendering overruns, drop the intermediate palette
@@ -305,10 +315,13 @@ void backdropMotion(unsigned frame,int inField) {
         if (phaseTick<=111) ++phaseTick;
         return;
     }
-    atmosphere(currentArt,frame,camera,inField);
+    atmosphere(currentArt,frame,camera);
 }
 void present(void) {
+    if (menuAlphaApplied!=menuAlphaWanted) applyMenuAlpha(menuAlphaWanted);
     if (revealHud) {
+        slBitMapNbg0(COL_TYPE_32768, BM_512x256, (void *)VDP2_VRAM_B0);
+        slScrAutoDisp(NBG0ON|NBG1ON);
         slPriorityNbg0(7);
         revealHud=0;
     }
