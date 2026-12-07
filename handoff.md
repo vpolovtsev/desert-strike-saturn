@@ -1,6 +1,6 @@
 # Desert Strike Saturn — The Signal Run: Black Iris
 
-Extract **`build/Desert-Strike-Aftershock.zip`** and launch **`game.cue`** with its ISO and seven WAVs alongside it, or use `play.cmd`. Start → choose a fleet. **Y** at the registry or chart opens the nine Prism Front expeditions. Start at the registry opens the campaign chart; Up/Down selects free skirmish and Z replays the carrier launch.
+Extract **`build/Desert-Strike-Planetfall.zip`** and launch **`game.cue`** with its ISO and seven WAVs alongside it, or use `play.cmd`. Start → choose a fleet. **Y** at the registry or chart opens the nine Prism Front expeditions. Start at the registry opens the campaign chart; Up/Down selects free skirmish and Z replays the carrier launch.
 
 ## Playable state
 
@@ -9,6 +9,17 @@ Extract **`build/Desert-Strike-Aftershock.zip`** and launch **`game.cue`** with 
 - The north Mesa berm protects against ranged damage, the Vault midline accelerates volleys, and Fen shoals slow heavy frames. An uncontested neutral transponder banks two requisition. The fallback skirmish drain ends late stalemates.
 - Launch and extraction are real-time VDP1 sequences over four VDP2 orbital skies. Original oscillator score *Event Horizon* is CD track 08.
 - Battle v4 is **3,392 bytes**: v3's complete 3,232-byte prefix plus 40 pairs of order coordinates. V2 and v3 purchases each receive a disjoint 2×2 bay; an in-progress encounter translates intact rather than pulling units apart to their new homes. Pilot v3 and its two generations are independent. Prototype v1 battles remain incompatible.
+
+## Planetfall pressing
+
+- Seven visual ecosystems across 36 sites. Each has a site-seeded four-material map under the same isometric relief as units, fortifications and impacts. Mesa outcrops, windswept grass, alpine spires, conifer stands, alien groves, fan-sail prairie and broken glacier have drawn silhouettes, not seven tints of one floor. Berm, vault and fen combat rules and both journal formats are unchanged.
+- All three campaigns stage a staffed bridge, a jump and a ship-following descent over the actual operation. Six original two-pose crew stations and three instrument desks; fleet-shaped ground shadows, landing wash and faction-specific briefing/command reveals. Start skips one beat. Returning to the same dock bypasses the jump.
+- VDP1 RGB chassis remain opaque at priority 4. Type-0 palette pixels at priority 3 select one of four VDP2 blend ratios for contact, grid, ground light and engine wash. NBG0 stays above both; no mesh checkerboard or whole-screen dimming. `build/qa/planetfall` holds the native movies, scanout proofs and release information.
+- `TERRAIN.BIN` is read once at boot, before CD music. All 134,074 bytes in the shipped ISO matched the source. Low work RAM reservations: ground `[0x00200000,0x0023E000)`, GFS manager `[0x0023E000,0x00240000)`, separate backup workspace starting `0x00240000`, prewarmed 512×256 destination `[0x00280000,0x002C0000)` and 7 KiB of trail scratch at `0x002C0000`. Travel prepares terrain in strips, columns and individual stamps. Regular play pans the resident plane; it does not rebuild it.
+- `dev.cmd test` passed. `dev.cmd build`: 25 packed asset sizes, 21 VDP1 ranges, seven audio tracks; `__bend=0x060BF244`, **3,516 bytes** below `WORK_AREA`. The nine-member ZIP SHA-256 is `c7d2297825bfced81c6666f463801cd22f602392f9ed15c7cf952b0f0e766b0d`.
+- `build/qa/planetfall/groundglass-proof.json`: all 24 campaign sites and nine expeditions matched their complete 512×256 reference planes; 27,817–31,849 ground pixels per view also matched the live projection. `biomes-native.png` shows seven actual mission crops. That survey preceded the final touchdown-list fix; `survey-release-identity.json` confirms identical linked relief and crew art. The released disc’s three free-skirmish planes also matched all 393,216 texels (`final/free-terrain.json`).
+- `final/journey-proof.json`: the extracted release went from launch through bridge, corridor, landing and briefing to deployment for each fleet. All three destination planes were ready during flight. No flat scanout after title in any take; grounded actors remained visible on **every measured scanout** from the landing sample through the briefing handoff. `final/flight-{0,1,2}.webp` uses actual movie frames. `final/cdda.json` matched three recorded passages to CD track 02 after GFS startup (correlations 0.987–0.989).
+- `final/optics-deployment.json`, `final/optics-landing.json`, `final/optics-salvo.json`: all **1,040** distinguishable contact pixels and **357** aligned engine-wash pixels matched the predicted terrain blend within one RGB555 step. The dense salvo also showed the Choir’s low-intensity light over three underlying colors. `final/pressure-raster.log`: 40 versus 40 alive, 80 on-screen bodies, **7,191/7,191** comparable opaque body pixels exact. `final/field-command-proof.json` reproduced orders after restore. These are emulator measurements; physical Saturn timing, CRT visibility and optical-drive behavior remain hardware gates.
 
 ## Aftershock pressing
 

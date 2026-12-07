@@ -1,7 +1,7 @@
 /* Groundglass site records: 3 x (32-byte RGB555 CLUT, eight BE32
    absolute stream offsets). High bit selects a BE32 anchor plus XOR stream.
    Installed once at the hidden scene cut, never in the arena loop. */
-extern const unsigned char groundglassGround[];
+#define groundglassGround ((const unsigned char *)0x00200000)
 enum { GG_BASE=0x76000, GG_PANEL_BYTES=896, GG_PANELS=8,
        GG_GROUP_BYTES=32+GG_PANELS*GG_PANEL_BYTES,
        GG_RECORD_BYTES=3*64, GG_END=GG_BASE+3*GG_GROUP_BYTES };

@@ -138,7 +138,7 @@ def texture(vram, q):
     size = width * height // 2
     if not width or not height or source + size > VRAM_SIZE:
         raise ValueError('invalid VDP1 texture')
-    if (q[2] & 0x38) != 8 or not q[2] & 0x80:
+    if (q[2] & 0x38) not in (0,8) or not q[2] & 0x80:  # 4bpp bank or CLUT
         raise ValueError(f'unsupported VDP1 texture mode {q[2]:#x}')
     words = np.frombuffer(vram, dtype='<u2', count=size // 2, offset=source)
     data = words.astype('>u2').view(np.uint8)

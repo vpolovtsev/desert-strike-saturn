@@ -1,0 +1,106 @@
+"""Compare actual VDP1 optical framebuffer words and VDP2 ground with scanout.
+
+python tools/planetfall_optics.py RUN.json --capture biome-0-idle:biome-0-idle-1
+Use stationary samples: issuing a Mednafen snapshot and a state is not atomic.
+"""
+import argparse
+import gzip
+import json
+import struct
+from pathlib import Path
+
+import cv2
+import numpy as np
+from terrain_proof import native, rgb555
+
+WEIGHTS = {1: (11,21), 2: (17,15), 3: (5,27), 4: (24,8)}
+EFFECTS = {0x4a81:'contact', 0x4a83:'grid', 0x5282:'wake'}
+for ratio in WEIGHTS:
+    for index in range(0x284,0x287):
+        EFFECTS[0x4000 | ratio<<11 | index] = f'light-{index-0x284}-{ratio}'
+
+
+def section(raw, chip):
+    pos=raw.index(chip+b'\0'); end=pos+36+struct.unpack_from('<I',raw,pos+32)[0]; pos+=36
+    out={}
+    while pos<end:
+        n=raw[pos]; key=raw[pos+1:pos+1+n].decode('ascii')
+        size=struct.unpack_from('<I',raw,pos+1+n)[0]; pos+=5+n
+        if pos+size>end: raise ValueError(f'truncated {key} in {chip}')
+        out[key]=memoryview(raw)[pos:pos+size]; pos+=size
+    return out
+
+
+def film_frame(bgr):
+    # Mednafen's Saturn MOV often duplicates every sample 32x2 (10560x480).
+    # Exact centre picks avoid resizing fifteen million channel values per scanout.
+    h,w=bgr.shape[:2]
+    if w%330==0 and h%240==0:
+        dx,dy=w//330,h//240
+        return bgr[8*dy+dy//2:232*dy:dy,5*dx+dx//2:325*dx:dx].copy()
+    return native(bgr)
+
+
+def channels(a):
+    return np.stack([((a>>i)&31).astype(np.int16) for i in (0,5,10)],axis=-1)
+
+
+def evaluate(run,label,near_frame=None):
+    state,_,snap=label.partition(':'); snap=snap or state
+    raw=gzip.decompress((run/(state+'.mc0')).read_bytes())
+    v1,v2=section(raw,b'VDP1'),section(raw,b'VDP2')
+    regs,cram,vr=[np.frombuffer(v2[k],'<u2') for k in ('RawRegs','CRAM','VRAM')]
+    reg=lambda addr:int(regs[addr//2]); sx,sy=reg(0x80)&511,reg(0x84)&255
+    weights={i:(31-((reg(0x100+(i&~1))>>(8*(i&1)))&31),1+((reg(0x100+(i&~1))>>(8*(i&1)))&31)) for i in WEIGHTS}
+    if weights!=WEIGHTS or reg(0xe0)&0x3f!=0x20 or not reg(0xec)&64 or reg(0xf0)&0x707!=0x304:
+        raise ValueError(f'{state}: expected type-0 mixed RGB/palette, sprite CC and PR0=4/PR1=3, got {reg(0xe0):04x}/{reg(0xec):04x}/{reg(0xf0):04x}, {weights}')
+    im=cv2.imread(str(run/(snap+'.png')))
+    if im is None: raise ValueError(f'no snapshot {snap}')
+    seen=channels(rgb555(native(im))); y,x=np.mgrid[:224,:320]
+    plane=vr[:131072].reshape(256,512); ground=channels(plane[(y+sy)&255,(x+sx)&511]); fbset=np.frombuffer(v1['&FB[0][0]'],'<u2').reshape(2,256,512)[:,:224,:320]
+    # Grade acts on 8-bit color. Use 8-bit arithmetic before reducing scanout to 5 bits.
+    offset=np.array([((reg(addr)+256)&511)-256 for addr in (0x114,0x116,0x118)]) if reg(0x110)&2 else np.zeros(3,dtype=int)
+    ground=np.clip(ground*8+offset,0,255)
+    # Exclude the upper and lower HUD: NBG0 is deliberately higher priority.
+    field=(y>=34)&(y<154)
+    def score(f):
+        mask=field&((f&0x8000)!=0)
+        return int(np.sum(mask & np.all(abs(channels(f)-seen)<=1,axis=2)))
+    # Pick the take using only opaque actor pixels. The optical colors
+    # we're trying to prove must never influence temporal alignment.
+    index=None
+    if near_frame is not None:
+        cap=cv2.VideoCapture(str(run/'display.mov'));start=max(0,near_frame-65)
+        cap.set(cv2.CAP_PROP_POS_FRAMES,start);best=-1
+        try:
+            for j in range(start,near_frame+66):
+                ok,b=cap.read()
+                if not ok:break
+                pix=rgb555(film_frame(b))
+                hit=max(int(np.sum(field&((f&0x8000)!=0)&((f&32767)==pix))) for f in fbset)
+                if hit>best:best=hit;index=j;aligned=pix
+        finally:cap.release()
+        if best<=0:raise ValueError('movie has no aligned opaque actors')
+        seen=channels(aligned)
+    phase=max(range(2),key=lambda i:score(fbset[i])); fb=fbset[phase];effects={}
+    for code,name in EFFECTS.items():
+        use=(fb==code)&field
+        if not np.any(use):continue
+        top,second=weights[(code>>11)&7]; fg=channels(cram[code&2047])*8
+        bg=ground[use]; pred=((fg*top+bg*second)//32)//8; actual=seen[use]
+        # Require a visibly intermediate result, not merely a dark underlying pixel.
+        meaningful=(np.max(abs(pred-fg//8),axis=1)>1)&(np.max(abs(pred-bg//8),axis=1)>1)
+        matches=meaningful&np.all(abs(actual-pred)<=1,axis=1)
+        effects[name]={'sampled':int(use.sum()),'distinguishable':int(meaningful.sum()),'blend_matches':int(matches.sum()),'matching_underlay_colors':int(len(np.unique(bg[matches],axis=0)))}
+    return {'state':state,'snapshot':snap,'movie_frame':index,'scroll':[sx,sy],'framebuffer':phase,'vdp2_spctl_ccctl_prisa':[hex(reg(i)) for i in (0xe0,0xec,0xf0)],'ratios':weights,'opaque_rgb_matches':score(fb),'effects':effects}
+
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument('summary',type=Path);p.add_argument('--capture',action='append',required=True);p.add_argument('--near-frame',type=int,help='align to movie actors near this scanout');p.add_argument('--output',type=Path);a=p.parse_args()
+    run=Path(json.loads(a.summary.read_text(encoding='utf-8-sig'))['run']);records=[evaluate(run,label,a.near_frame) for label in a.capture]
+    report={'run':str(run),'captures':records};text=json.dumps(report,indent=2);print(text)
+    if a.output:a.output.write_text(text+'\n')
+    if not any(e['blend_matches']>=16 and e['matching_underlay_colors']>=3 for r in records for e in r['effects'].values()):raise SystemExit('No effect has sixteen predicted intermediate-color scanout pixels over three different underlay colors')
+
+
+if __name__=='__main__':main()

@@ -3,10 +3,25 @@
 #include <sgl.h>
 #include "battle.h"
 enum { ART_PHASE=12 };
+/* Type-0 VDP2: PR=1 selects priority 3, CC=1..4 selects the weight.
+   Direct RGB chassis keep PR=0 (priority 4). */
+enum {
+    PLANET_CONTACT_BANK=0x4a80, PLANET_GLASS_SHADOW=0x4a81,
+    PLANET_GLASS_WAKE=0x5282, PLANET_GLASS_GRID=0x4a83,
+    PLANET_LIGHT_BASE=0x7be20, PLANET_LIGHT_TEX=PLANET_LIGHT_BASE+3*32,
+    PLANET_LIGHT_END=PLANET_LIGHT_TEX+256
+};
+void crewPortrait(int race,int station,int x,int y,int pose);
+void bridgeInstruments(int race);
+void prepareHud(void);
+void groundLight(Point floor,int race,int radius);
 extern int camera, cameraV;
 void hideHudForRebuild(void);
 void art(int id);
 void landscape(int site,int locale);
+/* Step is 0..43+stamp count; the final value means the plane is ready. */
+extern int reliefStageSite, reliefStageBiome, reliefStageStep;
+void landscapePrewarm(int site,int biome);
 void backdropMotion(unsigned frame,int inField);
 void present(void);
 void paintUnits(void);

@@ -105,7 +105,7 @@ def measure(run,label,locale,symbols,ps,expected):
         op=q[0]&15
         if op==10: local=(vdp1.signed(q[6]),vdp1.signed(q[7])); continue
         source=q[4]*8
-        if op==0 and q[3]*8==0x74800:
+        if op==0 and q[3]==0x4a80 and source in range(0x74820,0x74820+5*192,192):
             shape=(source-0x74820)//192
             x0,y0=((4,4),(4,3),(0,2),(0,2),(8,5))[shape]
             shadows.add((vdp1.signed(q[6])+local[0]+16-x0,vdp1.signed(q[7])+local[1]+6-y0))

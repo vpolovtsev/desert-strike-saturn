@@ -24,7 +24,8 @@ typedef char FieldVramBounds[(CONTACT_ART+CONTACT_BYTES<=CREST_CLUT &&
 #define RIVAL_CLUT_END (RIVAL_CLUT_BASE+3*KINDS*2*32)
 typedef char MapVramBounds[(ROAD_ART+3*(32+8*896)<=RIVAL_CLUT_BASE &&
                             RIVAL_CLUT_BASE%32==0 &&
-                            RIVAL_CLUT_END<=PROP_B)?1:-1];
+                            RIVAL_CLUT_END<=PROP_B &&
+                            PLANET_LIGHT_END<=RIVAL_CLUT_BASE)?1:-1];
 #define PROP_BYTES 1376
 extern const unsigned char fieldSheets[];
 extern const Uint32 meridianTurns[];
@@ -103,10 +104,47 @@ static int scrollX(void) { return camera-(cameraV-WIDTH/2); }
 static int scrollY(void) { return (camera+cameraV-WIDTH/2)>>1; }
 static int currentArt = -1;
 static int fieldSite, residentSite=-1, visibleSite=-1;
-static Point submittedScroll;
+static Point submittedScroll, displayedScroll;
 #include "groundglass_ground.inc"
 #include "terrain_height.inc"
 #include "groundglass_relief.inc"
+/* One 512x256 RGB/index plane in the reserved low-RAM staging region. */
+#define RELIEF_STAGE ((Uint16 *)0x00280000)
+int reliefStageSite=-1, reliefStageBiome=-1, reliefStageStep;
+static void reliefStageSelect(int site,int biome) {
+    if (site==reliefStageSite && biome==reliefStageBiome) return;
+    reliefStageSite=site;
+    reliefStageBiome=biome;
+    reliefStageStep=0;
+}
+void landscapePrewarm(int site,int biome) {
+    reliefStageSelect(site,biome);
+    const unsigned char *scene=reliefRecord(67+site);
+    int step=reliefStageStep;
+    if (step<4) reliefGrain(RELIEF_STAGE,site,step);
+    else if (step<6) reliefTrails(RELIEF_STAGE,site,biome,step-4);
+    else if (step<10) reliefMaterials(RELIEF_STAGE,site,step-6);
+    else if (step==10) {
+        reliefPrepare(site,biome);
+        reliefLight(groundglassGround+site*GG_RECORD_BYTES+2*64,
+                    (const Uint16 *)(scene+34+4*scene[1]));
+    } else if (step<43) reliefWarp(RELIEF_STAGE,(step-11)*16);
+    else if (step<43+scene[1]) reliefStamp(RELIEF_STAGE,site,step-43);
+    else return;
+    reliefStageStep=step+1;
+}
+static void reliefFinish(int site,int biome) {
+    reliefStageSelect(site,biome);
+    int end=43+reliefRecord(67+site)[1];
+    while (reliefStageStep<end) landscapePrewarm(site,biome);
+}
+static void reliefTransfer(void) {
+    const Uint32 *src=(const Uint32 *)RELIEF_STAGE;
+    volatile Uint32 *dst=(volatile Uint32 *)VDP2_VRAM_A0;
+    for (int i=0;i<512*256/2;i++) dst[i]=src[i];
+    for (int y=0;y<8;y++) for (int x=0;x<16;x++)
+        visibleRelief[y][x]=reliefGrid[y][x];
+}
 static int revealArt, revealHud;
 static unsigned phaseTick, phaseBank;
 /* SGL calls this after transferring its VDP2 scroll registers at VBlank. */
@@ -126,14 +164,62 @@ void hideHudForRebuild(void) {
 void landscape(int site,int locale) {
     fieldSite=site;
     submittedScroll=(Point){scrollX(),scrollY()};
+    if (currentArt!=1+locale || visibleSite!=site) reliefFinish(site,locale);
+    paintUnits();
     art(1+locale);
 }
-void art(int id) {
-    int wasPhase=currentArt>=ART_PHASE && currentArt<ART_PHASE+3;
-    slScrPosNbg1(0, 0);
-    int land=id>=1 && id<=3;
-    if (id==currentArt && (!land || visibleSite==fieldSite))
-        return;
+static void fieldGlass(int active) {
+    if (!active) { slColorCalc(0); return; }
+    /* VDP1 never sees NBG1 pixels. Leave a tagged CRAM pixel for VDP2
+       to composite with the landscape after priority resolution. */
+    slSpriteType(0);
+    slSpriteColMode(SPR_PAL_RGB);
+    slPrioritySpr1(3);
+    slSpriteCCalcCond(CC_PR_CN);
+    slSpriteCCalcNum(3);
+    slColRateSpr1(CLRate11_21);
+    slColRateSpr2(CLRate17_15);
+    slColRateSpr3(CLRate5_27);
+    slColRateSpr4(CLRate24_8);
+    slColorCalc(CC_RATE|CC_TOP|SPRON);
+    volatile Uint16 *ink=(volatile Uint16 *)VDP2_COLRAM+0x280;
+    ink[1]=RGB(1,2,4); ink[2]=RGB(16,27,28); ink[3]=RGB(26,28,24);
+    ink[4]=RGB(31,18,6); ink[5]=RGB(10,25,31); ink[6]=RGB(13,31,15);
+}
+/* Cover a picture change with the outgoing scene, not the back color.
+   NBG0 already contains the previous HUD. Fill its transparent viewport
+   with the exact NBG1 scroll crop; palette movies resolve through CRAM.
+   No third frame buffer, and no cost while playing or panning. */
+static void holdPicture(void) {
+    const volatile Uint16 *src=(const volatile Uint16 *)VDP2_VRAM_A0;
+    volatile Uint16 *hud=(volatile Uint16 *)VDP2_VRAM_B0;
+    const volatile Uint16 *palette=(const volatile Uint16 *)VDP2_COLRAM+phaseBank*256;
+    int indexed=currentArt>=ART_PHASE && currentArt<ART_PHASE+3;
+    int terrain=currentArt>=1 && currentArt<=3;
+    int sx=terrain?(displayedScroll.u&511):0, sy=terrain?displayedScroll.v:0;
+    slScrWindowModeNbg0(0);
+    slScrPosNbg0(0,0);
+    slPriorityNbg0(2);   /* fill below the retiring VDP1 actors */
+    slSynch();
+    for (int y=0;y<224;y++) {
+        volatile Uint16 *d=hud+y*512;
+        if (indexed) {
+            const volatile Uint16 *s=src+y*256;
+            for (int x=0;x<320;x+=2) {
+                unsigned v=*s++;
+                if (!d[x]) d[x]=0x8000|palette[v>>8];
+                if (!d[x+1]) d[x+1]=0x8000|palette[v&255];
+            }
+        } else {
+            const volatile Uint16 *line=src+((y+sy)&255)*512;
+            for (int x=0;x<320;x++) if (!d[x]) d[x]=0x8000|line[(sx+x)&511];
+        }
+    }
+    slPriorityNbg0(7);
+    slSynch();   /* B0 is opaque before the first write to A0 */
+}
+static void installArt(int id,int land,int wasPhase) {
+    slScrPosNbg1(0,0);
     if (land) {
         static const signed char grade[3][3]={{-3,-4,-3},{-4,-4,-2},{-4,-2,-3}};
         slColOffsetAUse(NBG1ON);
@@ -142,11 +228,7 @@ void art(int id) {
     } else slColOffsetOff(NBG1ON);
     currentArt = id;
     if (wasPhase) slIntFunction(0);
-    /* VDP2 is scanned while the SH-2 writes its bitmap. Hold the cut until
-       the matching VDP1 list and complete HUD have reached scanout. */
-    slTVOff();
-    slSynch();
-    revealArt = 1;
+    /* A0 is hidden by the outgoing B0 picture (TV off only at boot). */
     slBitMapNbg1(COL_TYPE_32768,BM_512x256,(void *)VDP2_VRAM_A0);
     if (wasPhase || (id>=ART_PHASE && id<ART_PHASE+3)) {
         slBMPaletteNbg1(0);
@@ -156,10 +238,11 @@ void art(int id) {
     slPrioritySpr0(4);
     slPriorityNbg0(7);
     slScrAutoDisp(NBG0ON | NBG1ON);
+    fieldGlass(land);
     if (land) {
         if (fieldSite!=residentSite) { groundInstall(fieldSite); residentSite=fieldSite; }
         terrainScarsPalette((const volatile Uint16 *)(SpriteVRAM+GG_BASE+2*GG_GROUP_BYTES));
-        reliefInstall(fieldSite); visibleSite=fieldSite;
+        reliefTransfer(); visibleSite=fieldSite;
         return;
     }
     if (id == 4) {
@@ -186,6 +269,22 @@ void art(int id) {
         return;
     }
     unpackPlate(titlePlate);
+}
+void art(int id) {
+    int land=id>=1 && id<=3, boot=currentArt<0;
+    int wasPhase=currentArt>=ART_PHASE && currentArt<ART_PHASE+3;
+    if (id==currentArt && (!land || visibleSite==fieldSite)) return;
+    if (land) reliefFinish(fieldSite,id-1);
+    if (boot) { slTVOff(); slSynch(); revealArt=1; }
+    else holdPicture();
+    installArt(id,land,wasPhase);
+    if (land) slScrPosNbg1((submittedScroll.u&511)*65536,(submittedScroll.v&255)*65536);
+    if (!boot) {
+        slPriorityNbg0(0);  /* atomically uncover the complete incoming A0 */
+        slSynch();
+        revealHud=1;
+        clearText();
+    }
 }
 void backdropMotion(unsigned frame,int inField) {
     if (currentArt>=ART_PHASE && currentArt<ART_PHASE+3) {
@@ -361,11 +460,13 @@ static void installRivalCluts(void) {
         }
 }
 
+static void lightAtlas(void);
 static void fieldFurniture(void) {
     static int resident;
     if (resident) return;
     resident = 1;
     prismInstall();
+    lightAtlas();
     const unsigned char *sheet=installSheets(fieldSheets,PROP_A,3,PROP_BYTES);
     sheet=installSheets(sheet,PROP_B,3,PROP_BYTES);
     installSheets(sheet,LANDMARK_BASE,3,LANDMARK_BYTES);
@@ -435,14 +536,40 @@ int depthAt(Point p) {
 static int intersects(Point p,int left,int top,int right,int bottom) {
     return p.u+right>=0 && p.u+left<320 && p.v+bottom>=0 && p.v+top<224;
 }
+/* Each texel resolves to a pigment and one of four VDP2 mixing ratios. */
+static void lightAtlas(void) {
+    volatile Uint16 *w=(volatile Uint16 *)(SpriteVRAM+PLANET_LIGHT_BASE);
+    for (int race=0;race<3;race++) {
+        static const unsigned char level[5]={0,3,1,2,4};
+        for (int j=0;j<16;j++)
+            *w++=j>0 && j<5 ? (0x4000|(level[j]<<11)|(0x284+race)) : 0;
+    }
+    for (int y=0;y<16;y++) for (int x=0;x<32;x+=4) {
+        unsigned word=0;
+        for (int i=0;i<4;i++) {
+            int dx=2*(x+i)-31,dy=4*y-30,d=dx*dx+dy*dy;
+            word=word*16+(d>930?0:d>550?1:d>245?2:d>65?3:4);
+        }
+        *w++=word;
+    }
+}
+void groundLight(Point p,int race,int radius) {
+    if (!intersects(p,-radius,-radius/2,radius,radius/2)) return;
+    SPRITE s={0}; s.CTRL=1; s.PMOD=0x88;
+    s.COLR=(PLANET_LIGHT_BASE+32*race)/8; s.SRCA=PLANET_LIGHT_TEX/8; s.SIZE=0x410;
+    s.XA=p.u-160-radius; s.XC=p.u-160+radius;
+    s.YA=p.v-112-radius/2; s.YC=p.v-112+radius/2;
+    /* Under physical VDP1 geometry, including wounds and tactical paint. */
+    slSetSprite(&s,490*65536);
+}
 /* Ground-only blend layer: all actor sprites sort in front of depth 464. */
 static void contact(Point screen,int shape) {
     static const unsigned char cuts[5][4]={
         {4,4,24,6}, {4,3,24,9}, {0,2,32,10}, {0,2,32,9}, {8,5,16,5}
     };
     SPRITE sprite={0};
-    sprite.PMOD=0x89;
-    sprite.COLR=CONTACT_ART/8;
+    sprite.PMOD=0x80; /* Color-bank mask; zero transparent, one optical shadow. */
+    sprite.COLR=PLANET_CONTACT_BANK;
     sprite.SRCA=(CONTACT_ART+32+shape*32*12/2)/8;
     sprite.SIZE=((cuts[shape][2]/8)<<8)|cuts[shape][3];
     sprite.XA=screen.u-160-16+cuts[shape][0];
@@ -647,6 +774,7 @@ static void relay(unsigned frame) {
     int u=p.u, v=p.v, depth=depthAt(p);
     int ink=game.relayOwner==0 ? RGB(5,31,24) : game.relayOwner==1 ? RGB(31,10,8) : RGB(31,23,10);
     int owner=game.relayOwner==0 ? 1 : game.relayOwner==1 ? 2 : 0;
+    groundLight(screen,game.relayOwner>=0 ? game.race[game.relayOwner] : game.locale,16+(int)((frame>>2)&3));
     int addr=RELAY_ART+game.locale*RELAY_BYTES;
     for (int i=-1;i<=1;i+=2) for (int j=-1;j<=1;j+=2) {
         tile(u+i*16-2,v+j*16,5,1,1,ink,478);
@@ -739,6 +867,7 @@ void arena(unsigned frame) {
     /* NBG1 registers latch one presentation BEFORE the VDP1 list built
        below reaches scanout. Feed the matching previously submitted camera. */
     slScrPosNbg1((submittedScroll.u&511)*65536,(submittedScroll.v&255)*65536);
+    displayedScroll=submittedScroll;
     submittedScroll=(Point){scrollX(),scrollY()};
     int end=game.mission==-2?TAC_LENGTH:LENGTH;
     for (int u=0;u<end;u+=80) {
@@ -786,8 +915,8 @@ void deploymentGrid(int column,int row,int kind,int variant,int moving) {
     for (int c=0;c<COLUMNS;c++) for (int r=0;r<ROWS;r++) {
         Point b=cell(0,c,r),s=project(b.u-1,b.v-1,0);
         if (s.u>=-2 && s.u<322 && s.v>=24 && s.v<164)
-            quad(s,(Point){s.u+2,s.v+1},(Point){s.u,s.v+2},
-                   (Point){s.u-2,s.v+1},RGB(19,20,17),463);
+            quad(s,(Point){s.u+2,s.v+1},(Point){s.u,s.v+1},
+                   (Point){s.u-2,s.v+1},PLANET_GLASS_GRID,490);
     }
     rails(p.u-8,p.v-8,16*size.u,16*size.v,fit?RGB(13,31,24):RGB(31,13,8),450);
     int reach=fleetRatings(0,kind,variant).reach;

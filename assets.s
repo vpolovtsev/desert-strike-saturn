@@ -76,10 +76,14 @@ _impactBasins:
 _prismPlates:
     .incbin "assets/prism-faces.bin"
     .align 2
-    .global _groundglassGround
-_groundglassGround:
-    .incbin "assets/groundglass-ground.bin"
-    .align 2
     .global _groundglassRelief
 _groundglassRelief:
     .incbin "assets/groundglass-relief.bin"
+    .align 2
+    .global _bridgeCrew
+_bridgeCrew:
+    .incbin "assets/bridge-crew.bin"
+    .align 2
+    .global _bridgeConsoles
+_bridgeConsoles:
+    .incbin "assets/bridge-consoles.bin"

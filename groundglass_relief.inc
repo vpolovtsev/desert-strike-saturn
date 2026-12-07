@@ -6,11 +6,27 @@ static const unsigned char *reliefRecord(int index) {
 }
 /* Sample two intersecting brush strokes in world coordinates, not screen
    rectangles: wheel ruts, fitted stone walks, or braided silt and water. */
-static void reliefTrails(volatile Uint16 *plane,int site,int biome) {
+/* Decode the two trail source banks in RAM; the outgoing scene's VDP1 art
+   must remain untouched until the final cut. */
+/* Cut-only 7 KiB trail decode scratch, immediately after the stage plane. */
+#define reliefBank ((Uint16 *)0x002c0000)
+static void reliefTrails(Uint16 *plane,int site,int biome,int branch) {
     static const signed char bend[16]={0,6,17,20,14,5,-3,-10,-6,3,13,22,19,8,-2,-7};
-    for (int branch=0;branch<2;branch++) {
+    const unsigned char *record=groundglassGround+site*GG_RECORD_BYTES+(branch?2:0)*64;
+    for (int panel=0;panel<GG_PANELS;panel++) {
+        Uint32 tag=panelTag(record+32+panel*4);
+        const unsigned char *p=groundglassGround+(tag&0x7fffffff);
+        Uint16 *dst=reliefBank+panel*GG_PANEL_BYTES/2;
+        if (tag>>31) {
+            Uint16 *delta=celScratch+GG_PANEL_BYTES/2;
+            unpackCel(groundglassGround+panelTag(p),celScratch,GG_PANEL_BYTES);
+            unpackCel(p+4,delta,GG_PANEL_BYTES);
+            for (int i=0;i<GG_PANEL_BYTES/2;i++) dst[i]=celScratch[i]^delta[i];
+        } else unpackCel(p,dst,GG_PANEL_BYTES);
+    }
+    {
         int segments=branch?5:10;
-        const volatile Uint16 *bank=(volatile Uint16 *)(SpriteVRAM+GG_BASE+(branch?2:0)*GG_GROUP_BYTES)+16;
+        const Uint16 *bank=reliefBank;
         for (int seg=0;seg<segments;seg++) {
             int k=(site+seg+3*branch)&15, a=bend[k],b=bend[(k+1)&15];
             for (int j=0;j<32;j++) {
@@ -43,17 +59,32 @@ static void reliefTrails(volatile Uint16 *plane,int site,int biome) {
         }
     }
 }
-static void reliefInstall(int site) {
+/* Four 32-row strips of 2-bit geology cover the whole torus at 2x.
+   Each cell selects local terrain (meltwater, talus, needles, etc.),
+   preserving the fine pigment underneath. Only change non-local cells. */
+static void reliefMaterials(Uint16 *plane,int site,int strip) {
+    {
+        unpackCel(reliefRecord(122+4*site+strip),celScratch,2048);
+        const unsigned char *src=(const unsigned char *)celScratch;
+        for (int y=0;y<32;y++) {
+            Uint32 *dst=(Uint32 *)plane+(strip*32+y)*512;
+            for (int x=0;x<256;x+=4,dst+=4) {
+                unsigned b=*src++;
+                if (b) for (int j=0;j<4;j++,b<<=2) {
+                    unsigned k=(b>>6)&3;
+                    if (k) { Uint32 tint=k*0x100010; dst[j]|=tint; dst[256+j]|=tint; }
+                }
+            }
+        }
+    }
+}
+static void reliefGrain(Uint16 *plane,int site,int strip) {
     const unsigned char *scene=reliefRecord(67+site);
-    const Uint16 *paint=(const Uint16 *)(scene+2);
-    const volatile Uint16 *shore=(volatile Uint16 *)(SpriteVRAM+GG_BASE+2*GG_GROUP_BYTES);
-    volatile Uint16 *plane=(volatile Uint16 *)VDP2_VRAM_A0;
-    /* Doubled mineral-grain texels; landmarks retain native one-pixel lines. */
-    for (int strip=0;strip<4;strip++) {
+    {
         unpackCel(reliefRecord(scene[0]*4+strip),celScratch,1024);
         const unsigned char *s=(unsigned char *)celScratch;
         for (int y=0;y<16;y++) {
-            volatile Uint32 *dst=(volatile Uint32 *)plane+(strip*16+y)*512;
+            Uint32 *dst=(Uint32 *)plane+(strip*16+y)*512;
             for (int x=0;x<128;x+=2) {
                 int b=*s++;
                 for (int k=0;k<2;k++) {
@@ -65,18 +96,19 @@ static void reliefInstall(int site) {
             }
         }
     }
-    reliefTrails(plane,site,currentArt-1);
-    reliefPrepare(site,currentArt-1);
-    reliefWarp(plane,shore);
-    const unsigned char *cmd=scene+34;
-    for (int j=0;j<scene[1];j++,cmd+=4) {
+}
+static void reliefStamp(Uint16 *plane,int site,int j) {
+    const unsigned char *scene=reliefRecord(67+site);
+    const Uint16 *paint=(const Uint16 *)(scene+2);
+    const unsigned char *cmd=scene+34+4*j;
+    {
         int x0=(cmd[2]<<8)|cmd[3],y0=cmd[1];
-        y0-=reliefHeight(x0+48,y0+55);
+        y0-=reliefHeightAt(reliefGrid,x0+48,y0+55);
         int id=cmd[0];
         unpackCel(reliefRecord(id<19?48+id:103+id-19),celScratch,96*76/2);
         const unsigned char *s=(unsigned char *)celScratch;
         for (int y=0;y<76;y++) {
-            volatile Uint16 *dst=plane+((y0+y)&255)*512;
+            Uint16 *dst=plane+((y0+y)&255)*512;
             for (int x=0;x<96;x+=2) {
                 int v=*s++; if (!v) continue;
                 if (v>>4) dst[(x0+x)&511]=paint[v>>4];

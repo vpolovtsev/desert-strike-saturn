@@ -8,11 +8,13 @@ import math, random, struct
 import numpy as np
 from PIL import Image, ImageDraw
 from cel_codec import encode_min, decode
-from groundglass_ground import BIOMES, NAMES, palette
+from groundglass_ground import BASE, BIOMES, NAMES, palette, signature
 from habitat_art import habitat
+from planet_ecology import ECOSYSTEMS, FAMILIES, scenic
+from planet_watersheds import mask, material_ramps, pack_strip, stamp_palette
 
 ROOT=Path(__file__).resolve().parents[1]
-QA=ROOT/'build/qa/aftershock'
+QA=ROOT/'build/qa/planetfall'
 # Bedforms, occupied landscapes, and accent minerals are selected by the dispatch.
 # 0-3 dust pavement / salt pan / quarry / floodwash; 4-7 cloister / cracked slate /
 # canal / processional steps; 8-11 tidal creek / spawning beds / peat / shell reef.
@@ -24,30 +26,18 @@ SITES=[(0,0),(6,2),(8,1),(10,3),(2,4),(5,5),(11,4),(1,6),
 
 
 def bedform(style):
-    yy,xx=np.mgrid[:128,:256]; u=(yy+xx/2)/128*2*math.pi; v=(yy-xx/2)/128*2*math.pi
-    if style in (0,1,2,3,8,9,10,11):
-        # Harmonic folds are periodic in BOTH screen axes; no line at the wrap.
-        bend=v+.32*np.sin(2*u)+.19*np.cos(u+v)+.07*np.sin(3*u-v)
-        fold=np.sin(bend*(1 if style in (2,8) else 2))+.24*np.sin(3*v+u)+.13*np.cos(2*u-v)
-        if style==0: a=4+np.floor(1.6*fold+.7*np.sin(2*u)+.6*np.sin(4*v-u)); a+=np.mod(bend*2,1.5)<.07
-        if style==1: a=5+np.floor(1.2*fold); a+=2*(np.abs(np.sin(2*u+fold)+.35*np.cos(3*v))<.07)
-        if style==2: a=3+np.floor(2*(fold+1.3)); a+=2*(np.mod(fold,.34)<.045)
-        if style==3: a=3+np.floor(1.1*fold)+3*(np.sin(bend*2+.5*np.cos(u))>.2);a+=(np.mod(bend*3,1.4)<.10)
-        if style==8: a=np.where(fold<-.35,2+np.floor(.9*np.sin(3*u+v)),4+np.floor(1.6*fold));a+=2*(abs(fold+.35)<.075)
-        if style==9: a=4+np.floor(1.45*fold+np.cos(u-2*v));a+=(np.mod(u+.3*np.sin(v),.78)<.12)
-        if style==10:a=4+np.floor(fold+1.1*np.sin(3*v-u));a+=(np.sin(u+4*v)>.86)
-        if style==11:a=4+np.floor(1.7*fold+np.sin(2*u-v));a+=2*(abs(np.sin(2*u)+np.cos(3*v))<.10)
-    else:
-        U=(yy+xx*.5);V=(yy-xx*.5); sw=(16,32,32,16)[style-4];phase=np.floor(V/16).astype(int)
-        rx=np.mod(U+((phase&1)*sw/2),sw); ry=np.mod(V,16)
-        a=4+np.mod(np.floor(U/32)+phase,3); a-=(rx<1.4)|(ry<1.3);a+=((rx>=1.5)&(rx<2.1))|((ry>=1.4)&(ry<2.1))
-        if style==4:a+=((np.abs(np.mod(U,64)-32)+np.abs(np.mod(V,64)-32))<15)*2
-        if style==5:a+=np.floor(np.sin(3*u-v)+.5*np.cos(u+v));a-=abs(np.sin(3*v)+np.cos(u))<.09
-        if style==6:a=np.where(np.mod(V,64)<19,2+np.floor(.5+np.sin(2*u+v)),a);a+=2*((np.mod(V,64)>19)&(np.mod(V,64)<22))
-        if style==7:a+=np.floor(np.mod(V,64)/16)*.55;a+=np.mod(V,8)<1.1
-    # Draw at the stored resolution. A mark crossing either tile edge wraps;
-    # a wind lip or a root fork should never turn into a sawed-off line.
-    native=Image.fromarray(np.clip(a,1,11).astype('uint8')).resize((128,64),Image.Resampling.NEAREST)
+    # Decouple mineral scale from watershed scale. Large periodic folds
+    # painted into every terrain tile read as a floating patchwork.
+    y,x=np.mgrid[:64,:128];rng=np.random.default_rng(4409+style*311)
+    def noise(nx,ny):
+        cell=rng.uniform(-1,1,(ny,nx)); fx=x*nx/128;fy=y*ny/64
+        ix=fx.astype(int);iy=fy.astype(int);fx-=ix;fy-=iy
+        fx*=fx*(3-2*fx);fy*=fy*(3-2*fy)
+        return ((1-fy)*((1-fx)*cell[iy,ix]+fx*cell[iy,(ix+1)%nx])+
+                fy*((1-fx)*cell[(iy+1)%ny,ix]+fx*cell[(iy+1)%ny,(ix+1)%nx]))
+    broad=noise(4,4);small=noise(17,13)
+    ripple=np.sin((x/128+(y/64)*(1 if style&1 else -1))*math.tau*3+broad*1.8)
+    native=Image.fromarray(np.clip(np.rint(5+1.6*broad+small+.48*ripple),2,9).astype('uint8'))
     grain=np.array(native)
     # Each pair of polylines is a cut and its light-facing lip. Work in
     # clusters, leaving broad areas clear around the silhouette of a unit.
@@ -172,22 +162,27 @@ def words(colors):return struct.pack('>16H',*[0x8000|(r>>3)|((g>>3)<<5)|((b>>3)<
 
 
 def casts(site):
-    gg=palette(site,2);accent=[(137,191,181),(143,173,206),(204,164,132),(172,162,124),(138,191,145),(176,137,166)][site%6]; base=gg[5]
-    def tint(a,b,t):return tuple(int(x*(1-t)+y*t) for x,y in zip(a,b))
-    return [gg[0],gg[1],tint(gg[1],base,.22),tint(gg[1],(29,35,43),.43),tint(base,(49,51,57),.53),tint(base,(69,74,74),.40),gg[5],tint(gg[7],(111,113,107),.45),tint(gg[8],(129,132,117),.5),tint(gg[9],(154,152,129),.45),tint(gg[11],(171,166,143),.45),tint(gg[12],(171,175,166),.5),tint(accent,base,.35),accent,tint(accent,(215,212,174),.45),tint(accent,(231,224,198),.7)]
+    return stamp_palette(site)
 
 
 def itinerary(site):
     style,signature=SITES[site];rng=random.Random(1193*site+237)
-    supports=((0,1,3),(2,3,0),(3,4,2),(1,5,3),(4,2,1),(5,1,6),(6,11,7),(7,9,12),(8,10,9),(9,11,7),(10,8,12),(11,10,7),(12,8,9),(13,17,16),(14,16,17),(15,17,13),(16,13,14),(17,16,13),(18,14,15))[signature]
+    family=ECOSYSTEMS[site]
     result=[]
-    # The torus also represents v+256 at u+256. Keep tall silhouettes in
-    # the narrow off-field interval on both copies, never on the 0..175
-    # tactical field. The signature still appears along each site's route.
-    for i in range(5):
-        u=(i*102+25+site*19+rng.randrange(-8,9))%512
-        v=-38-(i%2)*17
-        obj=signature if i%2==0 else supports[i%3]
+    # Two irregular stands frame the opening view, rather than a repeated
+    # row on the far bank. Additional clusters continue around the field.
+    for u,v in ((78,-8),(65,178),(247,-24),(361,177)):
+        u+=rng.randrange(-12,13); v+=rng.randrange(-8,9)
+        for obj,du,dv in ((12+family,0,0),(31+family,-23,8),
+                          (31+family,24,-7)):
+            if obj>=31 and rng.randrange(5)==0: continue
+            uu=u+du; vv=v+dv
+            x=(200+uu-vv-48)%512;y=(91+(uu+vv)//2-55)%256
+            result.append((obj,x,y))
+    for i in range(2):
+        u=(site*19+75+i*256)%512
+        v=-64
+        obj=(signature if signature<12 else (7 if signature==12 else 6))
         x=(200+u-v-48)%512;y=(91+(u+v)//2-55)%256
         result.append((obj,x,y))
     # Distribute low terrain furniture in both axes, not on the linear shore.
@@ -201,7 +196,18 @@ def itinerary(site):
 
 
 def main():
-    QA.mkdir(parents=True,exist_ok=True);bases=[bedform(i) for i in range(12)]; stamps=[object_art(i) for i in range(19)]
+    QA.mkdir(parents=True,exist_ok=True);bases=[bedform(i) for i in range(12)]
+    stamps=[object_art(i) for i in range(12)]+[scenic(i) for i in range(7)]
+    companions=[scenic(i,True) for i in range(7)]
+    # Native-resolution source contact sheet, colored with each site's CLUT.
+    sheet=Image.new('RGB',(192,7*100),(20,22,24));draw=ImageDraw.Draw(sheet)
+    for family,name in enumerate(FAMILIES):
+        site=ECOSYSTEMS.index(family);colors=np.asarray(casts(site),dtype=np.uint8)
+        for col,stamp in enumerate((stamps[12+family],companions[family])):
+            a=np.asarray(stamp); rgb=colors[a].copy();rgb[a==0]=(48,48,48)
+            sheet.paste(Image.fromarray(rgb),(col*96,family*100+20))
+        draw.text((4,family*100+2),f'{family}: {name}',fill=(240,240,230))
+    sheet.save(QA/'groundglass-ecosystems.png')
     preview=Image.new('RGB',(256*3,128*4))
     for i,b in enumerate(bases):
         site=next(s for s,recipe in enumerate(SITES) if recipe[0]==i)
@@ -212,7 +218,7 @@ def main():
         src=pack4(image); stream=encode_min(src)
         if decode(stream,len(src))!=src: raise ValueError('terrain cel failed round trip')
         return stream
-    tables=12*4+19+36+12;blob=bytearray(tables*4)
+    tables=122+36*4;blob=bytearray(tables*4)
     def record(i,data):
         if len(blob)&1:blob.append(0)
         struct.pack_into('>I',blob,i*4,len(blob));blob.extend(data)
@@ -222,9 +228,27 @@ def main():
     for site,(style,_) in enumerate(SITES):
         entries=itinerary(site);part=bytearray([style,len(entries)])+words(casts(site))
         for obj,x,y in entries:part.extend(struct.pack('>BBH',obj,y,x))
+        grade=signature(site) if site<33 else BASE[BIOMES[site]]
+        for ramp in material_ramps(site,grade):part.extend(words(ramp))
         record(67+site,part)
     for k in range(12): record(103+k,packed(habitat(k,Stamp)))
+    for k,s in enumerate(companions): record(115+k,packed(s))
+    material_preview=Image.new('RGB',(256*3,128*12))
+    for site in range(36):
+        terrain=mask(site)
+        grade=signature(site) if site<33 else BASE[BIOMES[site]]
+        colors=[palette(site,2)]+material_ramps(site,grade)
+        shade=np.asarray(bases[SITES[site][0]].resize((256,128),Image.Resampling.NEAREST))
+        rgb=np.asarray(colors,dtype=np.uint8)[terrain,shade]
+        material_preview.paste(Image.fromarray(rgb),((site%3)*256,(site//3)*128))
+        for strip in range(4):
+            src=pack_strip(terrain,strip); stream=encode_min(src)
+            if len(src)!=2048 or decode(stream,len(src))!=src:
+                raise ValueError('material strip failed round trip')
+            record(122+site*4+strip,stream)
+    material_preview.save(QA/'groundglass-watersheds.png')
+    if len(blob)>=0x1000000: raise ValueError('relief asset exceeds 24-bit bounds')
     (ROOT/'assets/groundglass-relief.bin').write_bytes(blob)
-    print(f'{len(blob)} relief bytes, {len(SITES)} sites, 19 landmarks and 12 habitats')
+    print(f'{len(blob)} relief bytes, {len(SITES)} sites, 19 landmarks, 12 habitats, 7 scenic companions; preview {QA / "groundglass-ecosystems.png"}')
 
 if __name__=='__main__':main()

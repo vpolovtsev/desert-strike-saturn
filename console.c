@@ -14,6 +14,9 @@ static volatile Uint16 *const hud = (volatile Uint16 *)VDP2_VRAM_B0;
 static int radarFresh, cardPose = -1, sealX = -1, sealY = -1;
 static int fieldKeysDrawn, focusX, focusY, focusW, focusH, studyKey = -1;
 static int chartKey = -1;
+/* The bridge stations occupy fixed, disjoint rectangles on NBG0. */
+static int stationKey[2]={-1,-1};
+extern const Uint32 bridgeCrew[];
 
 typedef struct { Uint16 paper, edge, trim, ink, muted, alert; } CockpitPalette;
 static const CockpitPalette palettes[3] = {
@@ -265,11 +268,13 @@ static void install(Panel p) {
     }
 }
 
+static int hudClear;
 void clearText(void) {
     hideHudForRebuild();
     radarFresh = 1;
     panels = 0;
     portraitKey = -1;
+    stationKey[0]=stationKey[1]=-1;
     cardPose = -1;
     studyKey = -1;
     sealX = sealY = -1;
@@ -278,7 +283,13 @@ void clearText(void) {
     chartKey = -1;
     uiTypeReset();
     slBitMapNbg0(COL_TYPE_32768, BM_512x256, (void *)VDP2_VRAM_B0);
-    solid(0, 0, 320, 224, 0);
+    hudClear=1;   /* multiple invalidations during a cut need one clear */
+}
+void prepareHud(void) {
+    if (hudClear) {
+        solid(0,0,320,224,0);
+        hudClear=0;
+    }
 }
 
 void panel(int x, int y, int w, int h, int color) {
@@ -295,6 +306,38 @@ void meter(int x, int y, int w, int value, int max, int color) {
         for (int j = 0; j < 3; j++)
             pixel(x + i, y + j, i % 8 == 7 ? palettes[theme].paper
                   : i < filled ? color : palettes[theme].edge);
+}
+extern const Uint32 bridgeConsoles[];
+void bridgeInstruments(int race) {
+    const unsigned char *base=(const unsigned char *)bridgeConsoles;
+    const Uint32 *record=bridgeConsoles+9*race;
+    const Uint16 *inks=(const Uint16 *)(base+record[0]);
+    for (int strip=0;strip<8;strip++) {
+        unpackCel(base+record[strip+1],celScratch,1280);
+        const unsigned char *s=(const unsigned char *)celScratch;
+        for (int y=0;y<8;y++) {
+            volatile Uint16 *d=hud+(120+strip*8+y)*512;
+            for (int x=0;x<320;x+=2) {
+                unsigned b=*s++;
+                if (b>>4) d[x]=inks[b>>4];
+                if (b&15) d[x+1]=inks[b&15];
+            }
+        }
+    }
+}
+void crewPortrait(int race,int station,int x,int y,int pose) {
+    int id=race*2+station,key=id*2+pose;
+    if (stationKey[station]==key) return;
+    stationKey[station]=key;
+    const Uint16 *record=(const Uint16 *)((const unsigned char *)bridgeCrew+bridgeCrew[id]);
+    unpackCel((const unsigned char *)record+record[16+pose],celScratch,2048);
+    const unsigned char *src=(const unsigned char *)celScratch;
+    for (int row=0;row<64;row++) {
+        volatile Uint16 *dst=hud+(y+row)*512+x;
+        for (int col=0;col<32;col++) {
+            int b=*src++; *dst++=record[b>>4]; *dst++=record[b&15];
+        }
+    }
 }
 static const Uint16 *allyPalette(int race,int kind,int variant) {
     return (game.kits&ACE_LICENSE) && !kind && !variant ? acePalette(race) : unitPalette(race,kind,variant);

@@ -11,6 +11,7 @@ static void livingLand(int site,unsigned frame) {
     int ox=scrollX(),oy=scrollY();
     for (int i=0;i<scene[1];i++,cmd+=4) {
         int id=cmd[0];
+        if (id>=31) continue; /* Nonanimated companion landforms. */
         int x=((((cmd[2]<<8)|cmd[3])+48-ox+40)&511)-40;
         int y=((cmd[1]+55-reliefHeight(((cmd[2]<<8)|cmd[3])+48,cmd[1]+55)-oy+24)&255)-24;
         if (x< -23 || x>342 || y<23 || y>201) continue;

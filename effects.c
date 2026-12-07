@@ -29,7 +29,7 @@ enum { SCAR_BASE=0x7b500, SCAR_CLUT=32, SCAR_IMAGE=256, SCAR_IMAGES=9,
        SCAR_END=SCAR_BASE+SCAR_CLUT+SCAR_IMAGES*SCAR_IMAGE,
        SCAR_LIMIT=40, SCAR_COLS=34, SCAR_ROWS=6 };
 typedef char ScarVramBounds[(SCAR_BASE>=0x76000+3*(32+8*896) &&
-                             SCAR_BASE%32==0 && SCAR_END<=0x7c000)?1:-1];
+                             SCAR_BASE%32==0 && SCAR_END==PLANET_LIGHT_BASE)?1:-1];
 typedef struct {
     short u,v;
     unsigned char next,radius,depth;
@@ -292,6 +292,8 @@ void effectsDraw(void) {
         frame=q->frame; size=q->size;
         if (q->type==TRAVEL && frame==COIL_A && (q->age&1)) frame=COIL_B;
         if (q->type==BLAST) {
+            if (q->age<10) groundLight((Point){p.u,p.v+5},q->race,
+                                       size/2+(q->age<4?q->age:9-q->age));
             static const unsigned char bloom[24]={CORE,CORE,IGNITE,IGNITE,FLASH,FLASH,
                 FLASH,FRONT,FRONT,SHOCK,SHOCK,PLUME,PLUME,PLUME,SHRED,SHRED,
                 SHRED,EMBERS,EMBERS,EMBERS,ASH,ASH,ASH,ASH};
@@ -299,7 +301,8 @@ void effectsDraw(void) {
             frame=bloom[key];
             size=(size*(key<8?7+key*2:key<14?22:19))>>4;
             p.v-=key>>2;
-        } else if (q->type==MOTE) frame=(q->age&4) ? DEBRIS_A : DEBRIS_B;
+        } else if (q->type==AURA) groundLight((Point){p.u,p.v+5},q->race,10+(q->age&7));
+        else if (q->type==MOTE) frame=(q->age&4) ? DEBRIS_A : DEBRIS_B;
         if (p.u>=-48 && p.u<368 && p.v>=-48 && p.v<272) {
             SPRITE sprite={0};
             sprite.CTRL=1; sprite.PMOD=0x88;

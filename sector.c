@@ -865,3 +865,140 @@ void cinematic(int race,int scene,unsigned tick) {
                  shipSin((int)tick*256/5+1024)/3,tick);
     }
 }
+
+/* Station portraits flank a projected navigation instrument. */
+static void transitPoly(int x,int y,int u,int v,int w,int z,int a,int b,int col,int depth) {
+    face((Vertex){x,y,0},(Vertex){u,v,0},(Vertex){w,z,0},(Vertex){a,b,0},col,depth);
+}
+void transitBridge(int race,unsigned tick) {
+    static const Uint16 uniform[]={RGB(11,17,19),RGB(18,13,20),RGB(10,18,15)};
+    static const Uint16 trim[]={RGB(27,19,8),RGB(28,23,13),RGB(17,28,17)};
+    int charge=cineClamp((int)tick-30,0,85), pulse=(int)(tick/5)%6;
+    int radius=25-charge/9, phase=(int)tick*45;
+    /* Planet, orbit and ship vector sit between the two real crew stations. */
+    for (int i=0;i<16;i++) {
+        int a=i*512, b=(i+1)*512;
+        int x=160+shipSin(a+2048)*radius/256;
+        int y=90+shipSin(a)*radius/512;
+        int u=160+shipSin(b+2048)*radius/256;
+        int v=90+shipSin(b)*radius/512;
+        stroke(x,y,u,v,trim[race],174);
+    }
+    stroke(160-radius-7,90,160+radius+7,90,uniform[race],175);
+    stroke(160,90-radius/2-7,160,90+radius/2+7,uniform[race],175);
+    for (int i=0;i<3;i++) {
+        int a=phase+i*2730;
+        int x=160+shipSin(a+2048)*(radius+8)/256;
+        int y=90+shipSin(a)*(radius+8)/512;
+        stroke(x-2,y,x+2,y,trim[race],173);
+    }
+    stroke(150,101,160,77,trim[race],172);
+    stroke(160,77,170,101,trim[race],172);
+    stroke(150,101,160,97,trim[race],172);
+    stroke(160,97,170,101,trim[race],172);
+    /* Converging window streaks intensify with the common drive charge. */
+    for (int i=0;i<8;i++) {
+        int x=111+(i*37+(int)tick*(1+charge/28))%98;
+        int y=43+(i*23+(int)tick*(1+charge/42))%25;
+        int dx=(x-160)*(4+charge/10)/64;
+        int dy=(y-88)*(4+charge/10)/64;
+        stroke(x,y,x-dx,y-dy,trim[race],192);
+    }
+    transitPoly(14,135,306,135,320,181,0,181,uniform[race],160);
+    transitPoly(36,137,284,137,299,158,21,158,RGB(3,8,10),155);
+    for (int i=0;i<12;i++) {
+        int x=42+i*20;
+        transitPoly(x,143,x+12,143,x+12,147,x,147,
+                    i<pulse+6?trim[race]:uniform[race],150);
+    }
+    for (int i=0;i<3;i++) {
+        int x=54+i*86;
+        stroke(x,153,x+24,153,trim[race],149);
+        stroke(x+12,150,x+12,157,trim[race],149);
+    }
+    if (tick>115) {
+        int n=(tick-115)*3;
+        if (n>92) n=92;
+        transitPoly(160-n,35,160+n,35,160+n,38,160-n,38,trim[race],148);
+    }
+}
+/* World-space footprints follow the landing ship and sample the relief at
+   each corner, rather than leaving a screen-space diamond under every hull. */
+static void landingShadowQuad(int u,int v,int x0,int y0,int x1,int y1,
+                              int x2,int y2,int x3,int y3) {
+    Point a=project(u+x0,v+y0,1), b=project(u+x1,v+y1,1);
+    Point c=project(u+x2,v+y2,1), d=project(u+x3,v+y3,1);
+    face((Vertex){a.u,a.v,0},(Vertex){b.u,b.v,0},
+         (Vertex){c.u,c.v,0},(Vertex){d.u,d.v,0},PLANET_GLASS_SHADOW,470);
+}
+static void landingShadow(int race,int u,int v) {
+    if (race==0) {
+        landingShadowQuad(u,v,-22,-4,12,-5,25,0,12,5);
+        landingShadowQuad(u,v,-17,-4,-24,-19,-14,-18,8,-4);
+        landingShadowQuad(u,v,8,4,-14,18,-24,19,-17,4);
+    } else if (race==1) {
+        landingShadowQuad(u,v,-21,-18,2,-9,23,0,-14,0);
+        landingShadowQuad(u,v,-14,0,23,0,2,9,-21,18);
+        landingShadowQuad(u,v,-3,-4,10,-5,25,0,10,5);
+    } else {
+        landingShadowQuad(u,v,-18,-4,-22,-18,-8,-20,13,-3);
+        landingShadowQuad(u,v,13,3,-8,20,-22,18,-18,4);
+        landingShadowQuad(u,v,-17,-4,9,-6,23,0,9,6);
+    }
+}
+
+void transitLanding(int race,int u,int v,unsigned tick) {
+    int t=tick>LANDING_FRAMES?LANDING_FRAMES:(int)tick;
+    int left=LANDING_FRAMES-t;
+    int ease=left*left;
+    int height=ease*90/(LANDING_FRAMES*LANDING_FRAMES);
+    int approach=u-120*ease/(LANDING_FRAMES*LANDING_FRAMES);
+    Point p=project(approach,v,0), site=project(u,v,0);
+    landingShadow(race,approach,v);
+    if (t>65 && t<LANDING_FRAMES) {
+        int strength=t<105?t-65:LANDING_FRAMES-t;
+        int spread=8+(t-65)/3, len=5+strength/3;
+        transitPoly(site.u-spread,site.v+3,site.u-spread-len,site.v+1,
+                    site.u-spread-len,site.v+3,site.u-spread,site.v+6,PLANET_GLASS_WAKE,460);
+        transitPoly(site.u+spread,site.v+3,site.u+spread+len,site.v+1,
+                    site.u+spread+len,site.v+3,site.u+spread,site.v+6,PLANET_GLASS_WAKE,460);
+    }
+    hullArtInit();
+    drawShip(race,p.u,p.v-height-12,240-60*ease/(LANDING_FRAMES*LANDING_FRAMES),
+             30*256-1024*ease/(LANDING_FRAMES*LANDING_FRAMES),
+             12+shipSin(tick*40)*left/(LANDING_FRAMES*4),tick);
+}
+void transitReveal(int race,unsigned tick) {
+    int t=tick>REVEAL_FRAMES?REVEAL_FRAMES:(int)tick;
+    int left=REVEAL_FRAMES-t;
+    int amount=left*left;
+    if (!left) {
+        slScrPosNbg0(0,0);
+        slScrWindowModeNbg0(0);
+        return;
+    }
+    slScrWindowModeNbg0(win0_IN);
+    if (race==0) {
+        int x=319*amount/(REVEAL_FRAMES*REVEAL_FRAMES);
+        slScrPosNbg0(((512-x)&511)*65536,0);
+        slScrWindow0(x,0,319,223);
+        stroke(x,0,x,223,RGB(23,16,7),99);
+    } else if (race==1) {
+        int x=159*amount/(REVEAL_FRAMES*REVEAL_FRAMES);
+        int y=20*amount/(REVEAL_FRAMES*REVEAL_FRAMES);
+        slScrPosNbg0(0,((256-y)&255)*65536);
+        slScrWindow0(x,y,319-x,223);
+        stroke(x,30,x/2,112,RGB(24,20,12),99);
+        stroke(x/2,112,x,190,RGB(24,20,12),99);
+        stroke(319-x,30,319-x/2,112,RGB(24,20,12),99);
+        stroke(319-x/2,112,319-x,190,RGB(24,20,12),99);
+    } else {
+        int x=319*amount/(REVEAL_FRAMES*REVEAL_FRAMES);
+        slScrPosNbg0(x*65536,0);
+        slScrWindow0(0,0,319-x,223);
+        for (int i=0;i<6;i++) {
+            int y=20+i*37, reach=(left*(i%3+2))/3;
+            stroke(319-x,y,319-x-reach,y+12,RGB(12,22,14),99);
+        }
+    }
+}

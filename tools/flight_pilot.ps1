@@ -1,6 +1,20 @@
 # Only input goes to the game. The debugger snapshot is read-only telemetry;
 # it is never loaded, patched, or copied back into the emulator's state dir.
 function Invoke-Flight([string]$id) {
+    if ($id -eq 'arrival') {
+        # A slow cut can swallow a timed tap. Read the scene, then use
+        # regular pad input; never load or change the observed state.
+        for ($beat=0; $beat -lt 12; $beat++) {
+            Save-State 'transit-probe'
+            $scene=& python (Join-Path $Project 'tools/planetfall_gate.py') $Cue (Join-Path $run 'transit-probe.mc0')
+            if ($LASTEXITCODE) { throw 'Unable to read the current transit scene' }
+            if ([int]$scene -eq 6) { return }
+            if ([int]$scene -eq 2) { Press-Key 'A' }
+            elseif ([int]$scene -in 3,4,5,7) { Press-Key 'START' }
+            else { throw "Unexpected scene $scene before arrival" }
+        }
+        throw 'Briefing was not reached'
+    }
     if ($id -notmatch '^r([012])-c([012])$') { throw "Invalid flight $id" }
     $fleet=[int]$Matches[1]; $chapter=[int]$Matches[2]
     $previousStage=-1; $previousLead=-1; $engaged=$false; $gate=$false

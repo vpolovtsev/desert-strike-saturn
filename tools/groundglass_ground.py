@@ -8,9 +8,10 @@ from math import sin, pi
 import struct
 from PIL import Image, ImageDraw
 from cel_codec import encode, decode
+from planet_ecology import scenic_palette
 
 ROOT = Path(__file__).resolve().parents[1]
-QA = ROOT / 'build/qa/groundglass'
+QA = ROOT / 'build/qa/planetfall'
 W, H = 256, 56
 NAMES = [
  'Last Light','Vacuum Lease','The Open Band','Dead Reckoning','Night Freight','Weather Eye','Needle Exchange','Black Iris',
@@ -18,9 +19,12 @@ NAMES = [
  'A Thin Note','Borrowed Breath','Unison','Nursery Tide','Molting Moon','Twin Spores','Shell Crossing','Mouth of Night',
  'Blue Lantern','The Water Train','Aurora Treaty','Names in Glass','The Quiet Bell','No Crown','Small Voices','Pale Ferry','The Second Mouth',
  'Mesa skirmish','Vault skirmish','Fen skirmish']
-# Architecture and pigment are independent: these are locales, not fleet IDs.
-BIOMES = [0,1,2,2,0,1,2,0, 1,2,0,0,1,2,0,1, 2,0,1,1,2,0,1,2,
-          0,1,2,1,2,0,2,0,1, 0,1,2]
+# Match campaign.c theaterFor, tactics.c tacStart, and skirmish locale.
+# This is mechanics, not the independently authored ecosystem map.
+BIOMES = [((race + offset) % 3)
+          for race in range(3) for offset in (0,1,2,2,0,1,2,0)]
+BIOMES += [(race + chapter) % 3 for race in range(3) for chapter in range(3)]
+BIOMES += [0,1,2]
 # Site-specific architectural vocabulary: dwellings (0), tanks (1), masts
 # (2), survey circles (3), ship ribs (4), buoys (5), nets (6), iris (7),
 # naves (8), seals (9), shells (10), roots/eggs (11).
@@ -55,6 +59,8 @@ def signature(site):
     return raw[:3],raw[3:6],raw[6:9]
 
 def palette(site, material):
+    if material==2:
+        return scenic_palette(site)
     biome=BIOMES[site]
     if site<33 and material!=1:
         dark,mid,light=signature(site)

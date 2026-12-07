@@ -75,7 +75,7 @@ def bitmap(site, blob=None, ground=None):
     if ground is None:
         ground = groundglass_ground.installed_bytes(
             (ROOT / 'assets/groundglass-ground.bin').read_bytes(), site)
-    offsets=(*struct.unpack_from('>115I',blob),len(blob))
+    offsets=(*struct.unpack_from('>266I',blob),len(blob))
     def record(i):
         return blob[offsets[i]:offsets[i+1]]
     def pixels(i, w, h):
@@ -85,7 +85,7 @@ def bitmap(site, blob=None, ground=None):
     mineral = np.frombuffer(ground, dtype='>u2', count=16, offset=2*GROUP)
     paint = np.frombuffer(scene, dtype='>u2', count=16, offset=2)
     grain = np.vstack([pixels(scene[0]*4+i, 128, 16) for i in range(4)])
-    plane = np.tile(mineral[grain.repeat(2, 0).repeat(2, 1)], (2, 2))
+    plane = np.tile(grain.repeat(2, 0).repeat(2, 1), (2, 2))
     bend=(0,6,17,20,14,5,-3,-10,-6,3,13,22,19,8,-2,-7)
     biome=groundglass_ground.BIOMES[site]
     for branch,segments in enumerate((10,5)):
@@ -114,7 +114,13 @@ def bitmap(site, blob=None, ground=None):
                     shade=3 if seam else 7 if rim else 5+grain//8
                 else:
                     shade=6 if rim else 2+grain//8+int((t+h*3)%32<2)
-                plane[(91+(u+v)//2)%256,(200+u-v)%512]=mineral[shade]
+                plane[(91+(u+v)//2)%256,(200+u-v)%512]=shade
+    strips=[]
+    for i in range(4):
+        packed=np.frombuffer(cel_codec.decode(record(122+4*site+i),2048,word_padded=True),np.uint8)
+        strips.append(np.column_stack([(packed>>k)&3 for k in (6,4,2,0)]).reshape(32,256))
+    facies=np.frombuffer(scene,dtype='>u2',count=48,offset=34+4*scene[1])
+    plane=np.concatenate((mineral,facies))[plane+16*np.vstack(strips).repeat(2,0).repeat(2,1)]
     warp(plane, site)
     for obj, y0, x0 in struct.iter_unpack('>BBH', scene[34:34+4*scene[1]]):
         y0 -= height(site, x0+48, y0+55)

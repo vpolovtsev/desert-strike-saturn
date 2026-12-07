@@ -40,26 +40,22 @@ def scenario(expeditions=False):
         steps.append({'wait_ms': delay, 'key': name})
     for fleet in range(3):
         if fleet:
-            key('RIGHT')
-        key('START', 550)  # registry to chart; all-clear anchorage selects node 0
+            key('RIGHT',1000)
+        key('START',1000)  # registry to chart; seeded all-clear starts at port 0
         for port in range(8):
             if port:
-                key('RIGHT')
-            key('A', 500)       # chart -> flight (dock differs at every node)
-            key('START', 500)   # skip flight before its 112-frame timeout
-            key('A', 700)       # briefing -> reel or ordinary field
-            if port in (0, 5, 7):
-                key('START', 650)
+                key('RIGHT',750)
+            key('A',900)
+            steps.append({'fly':'arrival'})
+            key('A',180)  # fresh press in BRIEF dismisses reveal and deploys
+            steps.append({'wait_ms': 32 * 1000 // 60})
             label = f'p{fleet}-{port}'
-            # The story reel's field cut builds the landscape before the
-            # planning camera settles. Capture the field, not that upload.
-            steps.append({'wait_ms': 2200 if port in (0, 5, 7) else 650,
-                          'state': label, 'capture': label})
-            key('Y'); key('UP'); key('A', 350)  # command -> return to chart
-        key('B', 500)
+            steps.append({'wait_ms': 1200, 'state': label, 'capture': label})
+            key('Y'); key('UP'); key('A', 350)
+        key('B',950)
     if expeditions:
         for fleet in range(3):
-            key('RIGHT',500); key('Y',500)
+            key('RIGHT',950); key('Y',950)
             for chapter in range(3):
                 if chapter!=2: key('RIGHT' if chapter==0 else 'LEFT')
                 key('A',500); key('C',750)
