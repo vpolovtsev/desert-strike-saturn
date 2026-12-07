@@ -1,14 +1,12 @@
 """Original 32px field transponders and ground-contact masks. No external art.
 
-Each uplink has neutral/friendly/hostile palettes followed by four head positions.
-The shadow is a mask: VDP1 darkens the underlying RGB555 road, not a painted tile.
+The 32 indexed phases share three owner CLUTs; the two status strips never
+oscillate. tools/neutral_motion.py packages the dial motion and contact masks.
 """
-from pathlib import Path
+from math import cos, sin, tau
 from struct import pack
 from PIL import Image, ImageDraw
-from cel_codec import encode
 
-OUT=Path(__file__).resolve().parents[1]/'build/candidates'
 # Shared instrument language: ink, recess, ground, shadow metal, body, upper
 # body, edge, ivory, dark glass, glass, rim, white; last three are ownership.
 BASE=(('171b23','1d3337','374441','455352','536a6a','7d9080','a1b09f','dddcc1','183941','276365','b87a43','f5edd1'),
@@ -22,6 +20,7 @@ def colors(b,owner):
 
 def frame(b,k):
     im=Image.new('P',(32,32));d=ImageDraw.Draw(im);P=d.polygon;L=d.line;E=d.ellipse
+    a=tau*k/32; c,s=cos(a),sin(a)
     # Four seats around a hex plinth. Base center is (16,26) for every mount.
     P([(3,24),(13,20),(26,21),(30,24),(28,27),(18,31),(4,27)],2)
     P([(4,24),(15,19),(28,23),(17,28)],6);P([(4,24),(17,28),(17,30),(4,26)],4)
@@ -33,8 +32,12 @@ def frame(b,k):
         for x in (9,12):L([(x,20),(x+1,23)],9)
         for x,y in ((7,21),(24,23)):P([(x-2,y+3),(x,y-6),(x+2,y-7),(x+1,y+2)],7)
         d.rectangle((14,8,17,18),fill=3);L([(14,9),(14,17)],7);E((10,12,21,16),fill=4);L([(11,13),(16,15),(20,13)],11)
-        dx,dy=((8,0),(6,2),(2,3),(-5,2))[k];a=(16-dx,8-dy);z=(16+dx,8+dy)
-        L([a,z],1,5);L([(a[0],a[1]-1),(z[0],z[1]-1)],6,3);L([a,(16,8)],8);L([(16,8),z],14,2)
+        # The near counterweight and raised far feed revolve on the same shaft.
+        dx,dy=round(10*c),round(4*s);a0=(16-dx,8-dy);z=(16+dx,8+dy)
+        L([a0,z],1,5);L([(a0[0],a0[1]-1),(z[0],z[1]-1)],6,3)
+        L([a0,(16,8)],8,2);L([(16,8),z],14,2)
+        bx,by=round(16+6*c),round(7+2*s)
+        L([(bx-round(3*s),by+round(2*c)),(bx+round(3*s),by-round(2*c))],7,2)
         E((14,5,18,9),fill=13);d.point((16,6),fill=15)
     elif b==1:
         # A suspended lens inside a split ceramic tuning fork.
@@ -42,9 +45,15 @@ def frame(b,k):
             P([(x-2,24),(x-2,16),(x+sgn,9),(x+sgn*3,5),(x+2,15),(x+3,22)],4)
             L([(x-1,21),(x-1,15),(x+sgn*2,7)],7,2);L([(x+1,22),(x+2,17)],11)
         P([(12,23),(16,13),(20,23),(17,25)],6);L([(16,15),(16,23)],8)
-        E((9,7,23,16),outline=11,width=2);xs=(1,3,5,3)[k]
-        E((16-xs,5,16+xs,17),outline=7);P([(16,7),(20,10),(18,14),(14,15),(12,11)],13)
-        P([(16,8),(18,10),(15,13),(13,11)],14);d.point((16,9),fill=15)
+        def point(t):
+            return (round(16+8*cos(t)*c-3*sin(t)*s),round(11+2*cos(t)*s+6*sin(t)))
+        ring=[point(tau*j/24) for j in range(25)]
+        E((9,7,23,16),outline=11,width=2);L(ring,7,2)
+        lift=round(1.6*sin(2*a));cx=16+round(1.4*s)
+        P([(cx,6+lift),(cx+4,10+lift),(cx+2,14+lift),(cx-2,15+lift),(cx-4,11+lift)],13)
+        P([(cx,7+lift),(cx+2,10+lift),(cx-1,13+lift),(cx-3,11+lift)],14)
+        L(ring[:13] if s>0 else ring[12:],8)
+        bx,by=point(.45);E((bx-1,by-1,bx+1,by+1),fill=15)
     else:
         # Salvaged sensor seated in a fan of native conductive roots.
         for x,y in ((4,24),(8,26),(15,28),(24,25),(28,23)):
@@ -53,9 +62,15 @@ def frame(b,k):
         P([(9,21),(9,15),(13,11),(15,6),(19,4),(21,9),(20,14),(24,16),(23,21),(17,25)],3)
         for x,y in ((11,16),(20,16),(13,21)):
             L([(x,y+2),(x-1,y-1),(x+1,y-4)],6,2)
-        L([(13,16),(15,13),(15,8),(18,5)],8,2);L([(20,14),(22,10),(22,7)],11)
-        w=(3,4,5,4)[k];E((17-w,8,17+w,15),fill=9);E((18-w,9,16+w,14),fill=13)
-        L([(16,13),(17,10),(18,10)],14,2);d.point((17,10),fill=15)
+        # Two supple whiskers have different strokes; the root fan stays planted.
+        for side in (-1,1):
+            wave=sin(a+side*.67)
+            joint=(17+side*(4+round(2*wave)),10+round(1.5*c))
+            tip=(17+side*(7+round(2.8*wave)),5+round(2.8*cos(a+side*.67)))
+            L([(17+side*3,17),joint,tip],4,3);L([joint,tip],7);d.point(tip,fill=11)
+        w=4+round(1.5*s);y=9+round(1.3*c)
+        E((17-w,y-1,17+w,y+7),fill=9);E((18-w,y,16+w,y+5),fill=13)
+        bx=17+round(2*c);L([(bx-1,y+4),(bx,y+1),(bx+1,y+1)],14);d.point((bx,y+1),fill=15)
     # Two embedded repeater strips read the same ownership hue in every theater.
     L([(7,26),(10,27)],14);L([(22,26),(25,25)],13)
     return im
@@ -76,14 +91,3 @@ def contact(kind):
     # VDP1 must not spend the dense fight scanning the empty field of each mask.
     return nibbles(im.crop((x,y,x+w,y+h))).ljust(192,b'\0')
 
-def main():
-    OUT.mkdir(parents=True,exist_ok=True);records=[];sheet=Image.new('RGB',(128,96),(45,48,49))
-    for b in range(3):
-        fs=[frame(b,k) for k in range(4)];records.append(b''.join(colors(b,i)[1] for i in range(3))+b''.join(map(nibbles,fs)))
-        for k,im in enumerate(fs):
-            rgb,_=colors(b,(0,1,2,0)[k]);mask=Image.frombytes('L',im.size,im.tobytes()).point(lambda n:255 if n else 0)
-            im.putpalette(bytes(v for c in rgb for v in c));sheet.paste(im.convert('RGB'),(32*k,32*b),mask)
-    records.append(pack('>2H',0,0x8000)+bytes(28)+b''.join(contact(k) for k in range(5)))
-    blocks=[encode(r) for r in records];(OUT/'field-fittings.lz').write_bytes(b''.join(pack('>H',len(b))+b for b in blocks));sheet.save(OUT/'field-fittings.png')
-
-if __name__=='__main__':main()

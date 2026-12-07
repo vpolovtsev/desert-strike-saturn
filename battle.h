@@ -82,5 +82,10 @@ char *relocate(int side, int fromC, int fromR, int toC, int toR);
 char *buy(int side, int c, int r, int kind);
 char *improve(int side, int item);
 int price(int side, int item);
+/* Planning orders modify the roster; deployment follows the purchasing phase. */
+void skirmishShop(int side);
+/* Full skirmish tournaments may provide both purchasing policies. Called
+   only after a nonterminal wave pays income, before the new fleets deploy. */
+void battleWithProcurement(void (*procure)(void));
 void battle(void);
 #endif

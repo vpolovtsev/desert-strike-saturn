@@ -33,12 +33,12 @@ def picture(run,label):
     return raster(cv2.imread(str(run/(label+'.png'))))
 
 
-def locate(video,run):
-    refs=[picture(run,k)[::5,::5].copy() for k in LABELS]
+def locate(video,run,labels=LABELS):
+    refs=[picture(run,k)[::5,::5].copy() for k in labels]
     fs=(run/'display.mov').stat(); birth=getattr(fs,'st_birthtime',fs.st_ctime)
     count=round(video.get(cv2.CAP_PROP_FRAME_COUNT))
-    target=[count*((run/(k+'.png')).stat().st_mtime-birth)/(fs.st_mtime-birth) for k in LABELS]
-    best=[None]*len(LABELS); idx=0
+    target=[count*((run/(k+'.png')).stat().st_mtime-birth)/(fs.st_mtime-birth) for k in labels]
+    best=[None]*len(labels); idx=0
     while True:
         ok,frame=video.read()
         if not ok:break
@@ -48,7 +48,7 @@ def locate(video,run):
             if best[j] is None or rank<best[j]:best[j]=rank
         idx+=1
     require(all(b and b[0]==0 for b in best),'missing exact native PNG fingerprints: '+str(best))
-    anchors={label:b[-1] for label,b in zip(LABELS,best)}
+    anchors={label:b[-1] for label,b in zip(labels,best)}
     require(list(anchors.values())==sorted(set(anchors.values())),'out-of-order tour: '+str(anchors))
     return anchors
 

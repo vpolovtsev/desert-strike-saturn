@@ -459,10 +459,9 @@ static void fullOperations(void) {
             operation(race, theaterFor(race, mission), defenderFor(race, mission),
                       mission, rosterKinds(race), rosterKits(race));
             for (int wave = 0; wave < 48 && !outcome(); wave++) {
-                /* On the direct Court route buy Hull Mesh before the flagship;
-                   no specialist licenses or optional victories are required. */
-                if (mission == BLACK_IRIS && ((race == 2 && game.tech[0][0] < 2) ||
-                    (race == 1 && !game.kits && !game.tech[0][0])))
+                /* The flagship pulse rewards a hull purchase before making
+                   more light scouts. Choir sustains the front with two ranks. */
+                if (mission==BLACK_IRIS && game.tech[0][0]<(race==2?2:1))
                     improve(0, 3);
                 for (int n=0;n<COLUMNS*ROWS && game.slots[0]<CAPACITY;n++) {
                     int c = n % COLUMNS, r = n / COLUMNS;
@@ -830,9 +829,69 @@ static void contactScreen(void) {
 }
 
 
+static void adaptiveShopping(void) {
+    for (int side = 0; side < 2; side++) for (int threat = 0; threat < 3; threat++) {
+        int enemy = 1 - side;
+        operation(side ? 0 : 1, 0, side ? 1 : 0, -1, KINDS, 31);
+        game.slots[side] = 3;
+        game.roster[side][0] = (Slot){0, 0, 0, 0};
+        game.roster[side][1] = (Slot){0, 2, 0, 0};
+        game.roster[side][2] = (Slot){0, 4, 3, 0};
+        game.slots[enemy] = 2;
+        game.roster[enemy][0] = (Slot){0, 0, threat == 0 ? 0 : threat == 1 ? 1 : 2, 0};
+        game.roster[enemy][1] = (Slot){0, 2, threat == 0 ? 0 : threat == 1 ? 1 : 2, 0};
+        game.credits[side] = 20;
+        Match saved = game, expected;
+        skirmishShop(side);
+        assert(game.slots[side]>3 && game.credits[side]<unitCost(1,0,0));
+        Slot choice = game.roster[side][3];
+        if (threat == 0) assert(choice.kind == 1 && !choice.variant);
+        if (threat == 1) assert(choice.kind == 2 && !choice.variant);
+        if (threat == 2) assert(choice.kind == 2 && choice.variant);
+        expected = game;
+        game = saved;
+        skirmishShop(side);
+        assert(!memcmp(&game, &expected, sizeof game));
+        if (threat != 0) {
+            game = saved;
+            game.roster[side][3] = (Slot){0, 6, 2, 0};
+            game.slots[side] = 4;
+            skirmishShop(side);
+            assert(game.slots[side]>4 && game.roster[side][4].kind==4);
+            assert(game.roster[side][4].variant == (threat == 1));
+        }
+        game = saved;
+        game.credits[side] = 0;
+        skirmishShop(side);
+        assert(game.slots[side] == 3 && game.credits[side] == 0);
+    }
+}
+
+static void broodBombard(void) {
+    for (int kit=0;kit<2;kit++) {
+        operation(2,1,0,-1,KINDS,31);
+        game.count[0]=1;game.count[1]=2;
+        Vehicle *gun=&game.field[0][0],*enemy=game.field[1];
+        gun->kind=2;gun->variant=kit;gun->hp=6;gun->position=(Point){300,80};
+        for (int j=0;j<2;j++) {
+            enemy[j].hp=40;enemy[j].cooldown=1000;
+            enemy[j].position=(Point){308,80+j*5};
+        }
+        game.fighting=1;battle();
+        assert(enemy[0].hp<40 && enemy[1].hp<40);
+        if (!kit) { assert(gun->hp<=0);continue; }
+        assert(gun->hp>0);
+        int hull=enemy[0].hp+enemy[1].hp;
+        for (int t=0;t<80 && gun->volleys<2;t++) battle();
+        assert(gun->volleys==2 && enemy[0].hp+enemy[1].hp<hull);
+    }
+}
+
 int main(void) {
+    broodBombard();
     testCampaign();
     testTactics();
+    adaptiveShopping();
     fieldCommand();
     contactScreen();
     requisitionQuotes();

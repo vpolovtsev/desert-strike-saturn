@@ -36,9 +36,12 @@ $staged=[byte[]]::new($terrainBytes)
 [Array]::Copy($atlas,0,$staged,$atlasOffset,$atlas.Length)
 [IO.File]::WriteAllBytes('build/disc/TERRAIN.BIN',$staged)
 $header="#define TERRAIN_GROUND_BYTES {0}`n#define TERRAIN_ATLAS_OFFSET {1}`n#define TERRAIN_ATLAS_BYTES {2}`n#define TERRAIN_BYTES {3}`n" -f $ground.Length,$atlasOffset,$atlas.Length,$terrainBytes
-# The gap after the menu shutter and before relief staging is 192 KiB.
+# Motion banks share the gap between the menu shutter and relief staging.
 $fort = Get-Item -LiteralPath 'assets/fort-motion.bin'
-if($fort.Length -lt 72 -or $fort.Length -gt 0x30000) { throw 'Fort animation exceeds its low-RAM reservation' }
+if($fort.Length -lt 72 -or $fort.Length -gt 0x1a000) { throw 'Fort animation exceeds its low-RAM reservation' }
+$neutral = Get-Item -LiteralPath 'assets/neutral-motion.bin'
+if($neutral.Length -lt 48 -or $neutral.Length -gt 0x16000) { throw 'Neutral animation exceeds its low-RAM reservation' }
 Copy-Item -LiteralPath $fort.FullName -Destination 'build/disc/FORTS.BIN' -Force
-$header += "#define FORT_MOTION_BYTES $($fort.Length)`n"
+Copy-Item -LiteralPath $neutral.FullName -Destination 'build/disc/NEUTRAL.BIN' -Force
+$header += "#define FORT_MOTION_BYTES $($fort.Length)`n#define NEUTRAL_MOTION_BYTES $($neutral.Length)`n"
 [IO.File]::WriteAllText('build/terrain_size.h',$header,[Text.Encoding]::ASCII)

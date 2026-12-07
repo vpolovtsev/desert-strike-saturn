@@ -7,32 +7,32 @@ unsigned char pursuing[2][MAX_UNITS];
 char *factions[] = {"Meridian Union", "Aurelian Court", "Marrow Choir"};
 char *locales[] = {"Copper Mesa", "The Gilded Vault", "Suture Fen"};
 const Unit units[3][KINDS] = {
-    {{"Survey Kite", "Twin-burst hover scout", 3, 7, 2, 22, 22, 1},
+    {{"Survey Kite", "Twin-burst hover scout", 3, 6, 2, 22, 30, 1},
      {"Anchor Rig", "Plated industrial walker", 5, 15, 3, 27, 30, 2},
      {"Horizon Array", "Long-range coil / siege bonus", 6, 8, 4, 47, 39, 2},
      {"Patchwing", "Repairs a nearby damaged ally", 5, 9, 1, 25, 30, 1},
      {"Beacon Ram", "Contact ram / stacking siege impact", 7, 17, 3, 8, 32, 1}},
     {{"Halo Guard", "Glaive / opening shield", 5, 10, 3, 25, 25, 2},
-     {"Vesper Harp", "Arc / jumps to two neighbors", 7, 10, 3, 36, 33, 2},
+     {"Vesper Harp", "Arc / jumps to two neighbors", 6, 10, 3, 36, 33, 2},
      {"Crown Lance", "Prism / charged critical", 9, 17, 5, 44, 43, 2},
      {"Chime Warden", "Replenishes nearby shields", 6, 10, 2, 28, 34, 2},
-     {"Prism Fang", "Contact blades / pierces plating", 7, 13, 4, 8, 29, 1}},
+     {"Prism Fang", "Contact blades / pierces plating", 6, 14, 4, 8, 29, 1}},
     {{"Tick Twins", "Two hatchlings per cell", 2, 3, 1, 12, 19, 1},
-     {"Briar Eel", "Acid spit / regeneration", 3, 7, 2, 27, 26, 1},
-     {"Blister Pod", "Burst / sacrificial splash", 3, 5, 6, 12, 22, 1},
+     {"Briar Eel", "Corrosive spit / regeneration", 3, 7, 2, 30, 26, 1},
+     {"Blister Pod", "Burst / sacrificial splash", 3, 6, 6, 19, 22, 1},
      {"Nurse Moth", "Regenerates nearby allies", 5, 8, 1, 22, 35, 1},
-     {"Rift Stag", "Contact charge / third strike surge", 6, 12, 3, 8, 27, 1}}};
+     {"Rift Stag", "Contact charge / third strike surge", 6, 14, 3, 8, 27, 1}}};
 const char *kitName[3][KINDS] = {{"Interceptor", "Bulwark", "Breacher", "Trauma Wing", "Demolition Ram"},
     {"Vanguard", "Conductor", "Sunlance", "Resonator", "Hardlight Fang"},
     {"Rippers", "Spitter", "Bombard", "Brood Nurse", "Stampede"}};
 const char *kitInfo[3][KINDS] = {{"Breaks shields, less armor", "More armor, slower fire", "More siege power, shorter range", "Stronger repair, slower fire", "More siege, less hull"},
     {"Double opening shield, less hull", "More arc power, shorter range", "Longer range, less armor", "Stronger shields, less hull", "More anti-armor, shorter range"},
-    {"Punishes plating, slower", "Longer range, less armor", "More blast power, slower", "Stronger regeneration, slower fire", "Stronger charge, less hull"}};
+    {"Punishes plating, slower", "Longer range, less armor", "Repeating lob / smaller blast", "Stronger regeneration, slower fire", "Stronger charge, less hull"}};
 /* Specialist deltas: price, health, power, range, delay, movement period. */
 static const signed char kitStats[3][KINDS][6] = {
     {{1,-2,0,0,0,0}, {1,5,0,0,8,0}, {1,0,2,-10,0,0}, {1,0,0,0,8,0}, {1,-4,0,0,0,0}},
     {{1,-2,0,0,6,0}, {1,0,1,-8,0,0}, {1,-5,0,8,0,0}, {1,-3,0,0,0,0}, {1,0,0,-2,0,0}},
-    {{1,0,0,0,0,1}, {1,-2,0,8,0,0}, {1,0,2,0,0,1}, {1,0,0,0,8,0}, {1,-3,0,0,0,0}}};
+    {{1,0,0,0,0,1}, {1,-2,0,8,0,0}, {1,-1,-3,15,18,1}, {1,0,0,0,8,0}, {1,-3,0,0,0,0}}};
 int isMelee(int race, int kind) {
     return race >= 0 && race < 3 && kind == 4;
 }
@@ -435,7 +435,11 @@ void operation(int race, int locale, int defender, int mission, int kinds, int k
     }
     if (mission == 2 || mission == 4) buy(1, 4, 6, 2);
 }
-void newMatch(int race, int locale) { operation(race, locale, locale, -1, KINDS, 31); }
+void newMatch(int race, int locale) {
+    operation(race,locale,locale,-1,KINDS,31);
+    skirmishShop(1);
+    deploy();
+}
 int outcome(void) {
     int lose = game.base[0] <= 0;
     int win = game.mission == 0 ? game.fort[1][0].hp <= 0 :
@@ -446,6 +450,75 @@ int outcome(void) {
     if (game.result) return game.result;
     return win && lose ? 2 : win ? 1 : lose ? -1 : 0;
 }
+/* Skirmish procurement runs only at muster. Prices, legal footprints and
+   treasury are real; the caller deploys the finished orders once. */
+void skirmishShop(int side) {
+    static const unsigned char counters[3][3][2][2] = {
+        {{{0,0},{1,0}}, {{0,1},{2,0}}, {{4,0},{2,0}}},
+        {{{1,0},{0,0}}, {{4,1},{2,0}}, {{4,0},{2,1}}},
+        {{{2,1},{2,0}}, {{0,1},{1,0}}, {{4,0},{1,1}}}
+    };
+    int own[KINDS] = {0}, threat[3] = {0}, enemy, race;
+    if (side < 0 || side > 1 || game.mission != -1 || game.fighting) return;
+    enemy = 1 - side;
+    race = game.race[side];
+    for (int i = 0; i < game.slots[side]; i++)
+        own[game.roster[side][i].kind]++;
+    for (int i = 0; i < game.slots[enemy]; i++) {
+        Slot *p = &game.roster[enemy][i];
+        int er = game.race[enemy], screened = 0, packed = 0;
+        for (int j = 0; j < game.slots[enemy]; j++) {
+            Slot *q = &game.roster[enemy][j];
+            if (i == j) continue;
+            if (q->kind == 0 && mag((int)p->column - q->column) <= 2 &&
+                mag((int)p->row - q->row) <= 2) packed = 1;
+            if ((q->kind == 0 || q->kind == 1 || q->kind == 4) &&
+                q->column > p->column && mag((int)p->row - q->row) <= 2)
+                screened = 1;
+        }
+        if (p->kind == 0 && packed) threat[0] += er == 2 ? 2 : 1;
+        if ((er == 0 && p->kind == 1) || (er == 1 && (p->kind == 0 || p->kind == 3)))
+            threat[1]++;
+        if (!screened && units[er][p->kind].range >= 36) threat[2]++;
+    }
+    /* Invest only with a developed, numerically adequate fleet. */
+    if (game.slots[side] >= 6 && game.slots[side] >= game.slots[enemy] &&
+        game.wave % 4 == 0 && workRank(side, 3) < workLimit(3) &&
+        game.credits[side] >= price(side, 3) + unitCost(race, 0, 0)) {
+        improve(side,3);
+    }
+    while (game.slots[side]<CAPACITY) {
+        int best=-1,bestVariant=0,bestScore=-10000,bestC=0,bestR=0;
+        for (int k=0;k<KINDS;k++) {
+            int score=12-own[k]*5,kit=0;
+            if ((!side && k>=game.kinds) || unitCost(race,k,0)>game.credits[side]) continue;
+            if (k==3 && !own[3] && game.slots[side]>=3) score+=8;
+            if ((k==0 || k==1 || k==4) && own[0]+own[1]+own[4]<2) score+=10;
+            int bonus[2]={0,0};
+            for (int t=0;t<3;t++) if (threat[t]>=2)
+                for (int n=0;n<2;n++) if (counters[race][t][n][0]==k)
+                    bonus[counters[race][t][n][1]]+=10+(threat[t]<5?threat[t]:5);
+            if (bonus[1]>bonus[0] && (side || (game.kits&(1<<k))) &&
+                unitCost(race,k,1)<=game.credits[side]) kit=1;
+            score+=bonus[kit];
+            if (score<=bestScore) continue;
+            for (int x=0;x<COLUMNS && score>bestScore;x++) {
+                int col=(k==0 || k==1 || k==4)?COLUMNS-1-x:x;
+                for (int y=0;y<ROWS;y++) {
+                    int row=(game.wave*3+game.slots[side]*2+y*3)%ROWS;
+                    if (!fitsCell(side,col,row,k)) continue;
+                    best=k; bestVariant=kit; bestScore=score; bestC=col; bestR=row;
+                    break;
+                }
+            }
+        }
+        if (best<0) break;
+        game.roster[side][game.slots[side]++]=(Slot){bestC,bestR,best,bestVariant};
+        game.credits[side]-=unitCost(race,best,bestVariant);
+        own[best]++;
+    }
+}
+
 static void enemyShop(void) {
     int s = 1, w = game.wave;
     if (w % 4 == 0)
@@ -534,6 +607,8 @@ static void hitUnit(int s,int i,int target,int *damage,int gap) {
     if (race == 2 && k == 4 && v->volleys % 3 == 0)
         power += 4 + 2 * v->variant;
     if (v->variant && k == 0 && race == 0 && victim->shield > 0) power += 2;
+    if (race==2 && k==1 && (victim->shield>0 || (game.race[1-s]==0 && victim->kind==1)))
+        power++; /* Acid etches a plated rig or a charged shield, not bare flesh. */
     if (v->variant && k == 0 && race == 2 &&
         game.race[1 - s] == 0 && victim->kind == 1) power += 2;
     if (game.locale == 0 && terrainAt(0, victim->position) &&
@@ -549,7 +624,7 @@ static void hitUnit(int s,int i,int target,int *damage,int gap) {
             if (j == target || other->hp <= 0 ||
                 sq(v->aim, other->position) > (race == 1 ? 400 : 225))
                 continue;
-            int splash = (race == 1 ? 3 : 4) + v->variant;
+            int splash=race==1 ? 3+v->variant : v->variant ? 2 : 4;
             if (game.locale == 0 && terrainAt(0, other->position) &&
                 stat(race, k, v->variant, 3) > 20 && splash > 1) splash--;
             damage[j] += splash;
@@ -563,7 +638,7 @@ static int targetTier(int side) {
 }
 
 /* Resolve damage after targeting so a simultaneous volley is fair to both sides. */
-void battle(void) {
+void battleWithProcurement(void (*procure)(void)) {
     int damage[2][MAX_UNITS] = {{0}}, siege[2][3] = {{0}}, alive = 0;
     int healing[2][MAX_UNITS] = {{0}}, shielding[2][MAX_UNITS] = {{0}};
     Point next[2][MAX_UNITS];
@@ -719,7 +794,7 @@ void battle(void) {
                     if (game.mission == 6) game.seals[s]++;
                     damage[s][i] += 90;
                 }
-                if (race == 2 && k == 2)
+                if (race==2 && k==2 && !v->variant)
                     damage[s][i] += 90;
             }
         }
@@ -739,7 +814,7 @@ void battle(void) {
             int hit = damage[s][i], absorb = v->shield < hit ? v->shield : hit;
             v->shield -= absorb;
             hit -= absorb;
-            if (hit > 1 && game.race[s] == 0 && v->kind == 1)
+            if (hit>1 && hit<=4 && game.race[s]==0 && v->kind==1)
                 hit--;
             v->position = next[s][i];
             v->hp -= hit;
@@ -786,7 +861,13 @@ void battle(void) {
         game.relayOwner = -1;
         for (int s = 0; s < 2; s++)
             game.credits[s] += wavePay(game.income[s]);
-        enemyShop();
+        procure();
         deploy();
     }
 }
+
+static void opposingOrders(void) {
+    if (game.mission==-1) skirmishShop(1);
+    else enemyShop();
+}
+void battle(void) { battleWithProcurement(opposingOrders); }

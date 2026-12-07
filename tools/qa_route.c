@@ -36,7 +36,7 @@ static int flyMission(int race,int mission) {
         operation(race, theaterFor(race, mission), defenderFor(race, mission), mission,
                   rosterKinds(race), rosterKits(race));
         for (int wave = 0; wave < 48 && !outcome(); wave++) {
-            if (race==2 && mission==BLACK_IRIS && game.tech[0][0]<2 &&
+            if (mission==BLACK_IRIS && game.tech[0][0]<(race==2?2:1) &&
                 game.credits[0]>=price(0,3)) {
                 improve(0,3);
                 press("X");press("DOWN");press("DOWN");press("DOWN");press("A");press("B");

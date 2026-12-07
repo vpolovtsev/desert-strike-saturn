@@ -621,7 +621,7 @@ static void armory(void) {
     static const char *const counters[3][KINDS]={
         {"Burst downs light scouts and broods","Plate blunts repeated light volleys","Range punishes slow siege lines","Pair with a plated frontline","Screen the Ram to build siege power"},
         {"Shield absorbs the opening barrage","Arcs punish a packed formation","Charged volleys crack plated units","Keep close to the opening shield wall","Bring against shields and plating"},
-        {"Two bodies overwhelm single shots","Recovery outlasts light skirmishers","Splash trades up against a cluster","Keep wounded brood near the Moth","Every third strike breaks the line"}};
+        {"Two bodies overwhelm single shots","Acid bites shields and plated Rigs","Splash trades up against a cluster","Keep wounded brood near the Moth","Every third strike breaks the line"}};
     static const char *const views[]={"Z view: live","Z view: hero","Z view: flank",
                                       "Z view: rear","Z view: action"};
     box(7,3,306,33); cockpitSeal(15,10);

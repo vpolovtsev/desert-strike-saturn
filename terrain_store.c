@@ -17,8 +17,9 @@ typedef struct {
 #define TERRAIN_GFS ((TerrainGfsWork *)0x0023e000)
 typedef char TerrainWorkBounds[(sizeof(TerrainGfsWork) <= 0x2000) ? 1 : -1];
 typedef char TerrainDataBounds[(TERRAIN_BYTES > 0 && TERRAIN_BYTES <= TERRAIN_CAPACITY) ? 1 : -1];
-typedef char FortDirectorySize[(sizeof(FortClip)==8)?1:-1];
-typedef char FortClipFits[(FORT_MOTION_BYTES>=9*8 && FORT_MOTION_BYTES<=0x30000)?1:-1];
+typedef char MotionDirectorySize[(sizeof(MotionClip)==8)?1:-1];
+typedef char FortClipFits[(FORT_MOTION_BYTES>=9*8 && FORT_MOTION_BYTES<=0x1a000)?1:-1];
+typedef char NeutralClipFits[(NEUTRAL_MOTION_BYTES>=6*8 && NEUTRAL_MOTION_BYTES<=0x16000)?1:-1];
 
 static int loadFile(char *name,void *address,int size) {
     GfsDirId info;
@@ -28,16 +29,20 @@ static int loadFile(char *name,void *address,int size) {
            GFS_Load(fid,0,address,size)==size;
 }
 
-static int fortDirectoryValid(void) {
-    const FortClip *p=(const FortClip *)FORT_MOTION_DATA;
-    unsigned end=9*sizeof(*p);
-    for (int i=0;i<9;i++,p++) {
-        if ((p->offset&3) || p->offset<end || p->offset>FORT_MOTION_BYTES ||
-            ((p->x|p->w)&7) || !p->w || !p->h || p->x+p->w>56 || p->y+p->h>48) return 0;
-        end=p->offset+FORT_POSES*p->w*p->h/2;
-        if (end>FORT_MOTION_BYTES) return 0;
+static int motionDirectoryValid(const unsigned char *data,unsigned bytes,
+                                int count,int neutral) {
+    const MotionClip *p=(const MotionClip *)data;
+    unsigned end=count*sizeof(*p);
+    for (int i=0;i<count;i++,p++) {
+        unsigned width=neutral && i>=3 ? 32 : 56;
+        unsigned height=neutral ? (i>=3 ? 32 : 64) : 48;
+        if ((p->offset&3) || p->offset<end || p->offset>bytes ||
+            ((p->x|p->w)&7) || !p->w || !p->h ||
+            p->x+p->w>width || p->y+p->h>height) return 0;
+        end=p->offset+MOTION_POSES*p->w*p->h/2;
+        if (end>bytes) return 0;
     }
-    return 1;
+    return end==bytes;
 }
 
 static int atlasDirectoryValid(const volatile Uint32 *directory) {
@@ -78,7 +83,9 @@ int terrainStoreInit(void) {
     if (count < 0 || count >= DIRECTORY_ENTRIES) return 0;
     if (!loadFile("TERRAIN.BIN",TERRAIN_DATA,TERRAIN_BYTES) ||
         !loadFile("FORTS.BIN",(void *)FORT_MOTION_DATA,FORT_MOTION_BYTES) ||
-        !fortDirectoryValid()) return 0;
+        !motionDirectoryValid(FORT_MOTION_DATA,FORT_MOTION_BYTES,9,0) ||
+        !loadFile("NEUTRAL.BIN",(void *)NEUTRAL_MOTION_DATA,NEUTRAL_MOTION_BYTES) ||
+        !motionDirectoryValid(NEUTRAL_MOTION_DATA,NEUTRAL_MOTION_BYTES,6,1)) return 0;
     directory = (const volatile Uint32 *)((const unsigned char *)TERRAIN_DATA +
                                          TERRAIN_ATLAS_OFFSET);
     if (!atlasDirectoryValid(directory)) return 0;

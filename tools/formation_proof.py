@@ -121,7 +121,18 @@ def verify_installed(vram,site=35):
     check(0x76000, ordnance, 'scenery')
     check(0x77c20, ground[7200:14400], 'scenery')
     check(0x69a20, (assets / 'specialist-cluts.bin').read_bytes(), 'specialist')
-    check(0x5c400, (assets / 'landmarks.bin').read_bytes(), 'scenery')
+    # Both resident animation slots must be intact authored phases. They need
+    # not show the same phase: VDP1 may still be reading the previous page.
+    from neutral_proof import source
+    for i,(pal,poses) in enumerate(source()[:3]):
+        addr=0x5c400+i*3616
+        check(addr,pal.astype('>u2').tobytes(),'scenery')
+        packed=(poses[:,:,::2]<<4)|poses[:,:,1::2]
+        for slot in (0,1):
+            start=addr+32+slot*1792
+            if not any(memory[start:start+1792]==p.tobytes() for p in packed):
+                raise ValueError(f'foreign landmark phase at {start:#x}')
+            counts['scenery']+=1792
     props = (assets / 'biome-props.bin').read_bytes()
     check(0x68a00, props[:len(props)//2], 'scenery')
     check(0x7ee00, props[len(props)//2:], 'scenery')
