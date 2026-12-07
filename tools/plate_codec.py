@@ -32,10 +32,7 @@ def pack(palette: bytes, pixels: bytes) -> bytes:
     return bytes(out)
 
 if __name__=='__main__':
-    atlas=bytearray(16)
-    for i,name in enumerate(('title','mesa','vault','fen')):
-        src=(ROOT/'assets'/(name+'.pic')).read_bytes()
-        if len(atlas)&1:atlas.append(0)
-        struct.pack_into('>I',atlas,4*i,len(atlas))
-        data=pack(src[:512],src[512:]);atlas.extend(data);print(name,len(data))
-    path=ROOT/'assets/vistas.lz';path.write_bytes(atlas);print(path,len(atlas))
+    src=(ROOT/'assets/title.pic').read_bytes()
+    path=ROOT/'assets/title.lz'
+    path.write_bytes(pack(src[:512],src[512:]))
+    print(path,path.stat().st_size)

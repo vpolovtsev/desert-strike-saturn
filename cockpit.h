@@ -14,6 +14,12 @@ void cockpitFocus(int x, int y, int w, int h);
 void worksStudy(int race, int item, int kind, int variant);
 /* Two 2-pixel lanes plus separator: previous above, proposal below. */
 void comparisonBar(int x, int y, int w, int a, int b, int scale, int lowerBetter);
+enum GaugeIcon { GAUGE_HULL, GAUGE_SHOT, GAUGE_REACH, GAUGE_CYCLE,
+                 GAUGE_CREDIT, GAUGE_BATTERY, GAUGE_RELAY, GAUGE_DOCTRINE,
+                 GAUGE_PRICE, GAUGE_LEVEL };
+/* 15 by 15 pixels; direction is positive for an advantage, negative for a
+   drawback, zero for no change. */
+void cockpitGaugeIcon(int x, int y, int icon, int direction);
 /* Reconstruct the installed static panel or key-cap surface, or transparency. */
 Uint16 uiPaper(int x, int y);
 Uint16 uiInk(int role);

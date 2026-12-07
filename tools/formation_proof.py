@@ -14,6 +14,7 @@ import sys
 import cv2
 import numpy as np
 
+import groundglass_ground
 from sortie_proof import field_bank
 from terrain_proof import native, rgb555
 
@@ -40,48 +41,74 @@ def read_commands(path):
             break
         src=q[4]*8
         if ((q[0]&15)==0 and q[2]==0x88 and
-                (0x40000<=src<0x5c400 or 0x61c00<=src<0x67600)):
+                (0x40000<=src<0x5c400 or 0x61c00<=src<0x67600 or
+                 0x7c3c0<=src<0x7ee00)):
             commands.append(q)
     else:
         raise ValueError('VDP1 command table has no END')
     return vram, commands
 
 
-def verify_installed(vram):
-    """Compare the actual word-swapped VDP1 memory with decoded release art."""
+def verify_installed(vram,site=35):
+    """Match exactly one resident pair's active crops against source cels."""
+    from ink_wing import PAIRS, active_records
     assets = Path(__file__).resolve().parents[1] / 'assets'
     memory = np.frombuffer(vram, dtype='<u2').astype('>u2').tobytes()
+    cuts = (assets / 'field-cuts.bin').read_bytes()
+    if len(cuts) != 3 * 24 * 8:
+        raise ValueError('wrong field crop count')
+    groups = field_bank((assets / 'wing-frames.bin').read_bytes(), 15)
+    groups.extend(field_bank((assets / 'union-turns.bin').read_bytes(), 9))
+    matches = []
+    for bank, pair in enumerate(PAIRS):
+        valid = True
+        for record, (palette, keys) in enumerate(groups):
+            x, y, w, h, base, step = struct.unpack_from(
+                '>4B2H', cuts, (bank * 24 + record) * 8)
+            if record not in active_records(pair):
+                if any((x, y, w, h, base, step)):
+                    valid = False
+                    break
+                continue
+            address = 0x40000 + base * 8
+            if not w or not h or address % 32 or step * 8 < w * h // 2:
+                valid = False
+                break
+            if memory[address:address + 32] != palette.astype('>u2').tobytes():
+                valid = False
+                break
+            address += 32
+            for key in keys:
+                tex = key[y:y+h, x:x+w]
+                packed = ((tex[:, ::2] << 4) | tex[:, 1::2]).tobytes()
+                if memory[address:address + step * 8] != packed.ljust(step * 8, b'\0'):
+                    valid = False
+                    break
+                address += step * 8
+            if not valid:
+                break
+        if valid:
+            matches.append((bank, pair))
+    if len(matches) != 1:
+        raise ValueError(f'could not identify a unique resident fleet pair: {matches}')
+    bank, pair = matches[0]
     counts = {'chassis': 0, 'specialist': 0, 'scenery': 0}
-
+    counts['chassis'] = sum(
+        32 + struct.unpack_from('>H', cuts, (bank * 24 + i) * 8 + 6)[0] * 16 * 8
+        for i in active_records(pair))
+    ground = groundglass_ground.installed_bytes((assets / 'groundglass-ground.bin').read_bytes(),site)
     def check(address, data, label):
         if memory[address:address + len(data)] != data:
             raise ValueError(f'{label} installation differs at {address:#x}')
         counts[label] += len(data)
-
-    cuts = (assets / 'field-cuts.bin').read_bytes()
-    groups = field_bank((assets / 'wing-frames.bin').read_bytes(), 15)
-    groups.extend(field_bank((assets / 'union-turns.bin').read_bytes(), 9))
-    poses = 0
-    for group, (palette, keys) in enumerate(groups):
-        x, y, w, h, base, step = struct.unpack_from('>4B2H', cuts, group * 8)
-        address = 0x40000 + base * 8
-        if address % 32:
-            raise ValueError(f'bearing {group} has an unaligned palette')
-        check(address, palette.astype('>u2').tobytes(), 'chassis')
-        address += 32
-        for key in keys:
-            tex = key[y:y+h, x:x+w]
-            packed = ((tex[:, ::2] << 4) | tex[:, 1::2]).tobytes()
-            check(address, packed.ljust(step * 8, b'\0'), 'chassis')
-            address += step * 8
-            poses += 1
+    check(0x76000, ground, 'scenery')
     check(0x69a20, (assets / 'specialist-cluts.bin').read_bytes(), 'specialist')
-    check(0x76000, (assets / 'ground.spr').read_bytes(), 'scenery')
     check(0x5c400, (assets / 'landmarks.bin').read_bytes(), 'scenery')
     props = (assets / 'biome-props.bin').read_bytes()
     check(0x68a00, props[:len(props)//2], 'scenery')
     check(0x7ee00, props[len(props)//2:], 'scenery')
-    return {'poses': poses, 'exact_bytes': counts}
+    return {'pair': list(pair), 'bank': bank,
+            'poses': len(active_records(pair)) * 16, 'exact_bytes': counts}
 
 
 def compose(vram, commands):

@@ -12,6 +12,7 @@ import cv2
 import numpy as np
 from PIL import Image, ImageDraw
 import formation_proof as formation
+import flight_probe
 from ordnance_proof import read_state
 from terrain_proof import native, rgb555
 
@@ -131,7 +132,15 @@ def chart(proof,atlas,output):
 
 def mirror_ink(run):
     """Measure changed paint on actual bodies, not the badge or shadow."""
-    vram,cmds=formation.read_commands(run/'02-dense-engagement.mc0')
+    state=run/'02-dense-engagement.mc0'
+    vram,cmds=formation.read_commands(state)
+    desc=json.loads((run/'report.json').read_text(encoding='utf-8-sig'))
+    symbols=flight_probe.load_symbols(Path(desc['cue']).with_suffix('.map'))
+    game=flight_probe.region(flight_probe.ram_words(state),symbols['game'],3232)
+    a,b=struct.unpack_from('>2i',game)
+    mission,locale=struct.unpack_from('>2i',game,40)
+    if a!=b or mission!=-1: raise ValueError(f'{run}: not a free mirror engagement')
+    resident=formation.verify_installed(vram,33+locale)
     colors,owners,_=formation.compose(vram,cmds)
     baseline=list(cmds);rivals={}
     cuts=(ROOT/'assets/field-cuts.bin').read_bytes()
@@ -140,7 +149,9 @@ def mirror_ink(run):
         if RIVAL_BASE<=addr<RIVAL_BASE+960:
             if (addr-RIVAL_BASE)%32: raise ValueError(f'{run}: misaligned rival CLUT')
             group,kit=divmod((addr-RIVAL_BASE)//32,2)
-            stock=int.from_bytes(cuts[group*8+4:group*8+6],'big')+0x40000//8
+            if group//5!=b: raise ValueError(f'{run}: rival ink belongs to wrong fleet')
+            pos=(resident['bank']*24+group)*8
+            stock=int.from_bytes(cuts[pos+4:pos+6],'big')+0x40000//8
             q=list(cmd);q[3]=(0x69a20+group*32)//8 if kit else stock
             baseline[i]=q;rivals[i]=(group,kit)
     if not rivals or len(rivals)==len(cmds): raise ValueError(f'{run}: only one uniform submitted')
@@ -159,8 +170,9 @@ def mirror_ink(run):
         label=f'{group//5}:{group%5}:{kit}'
         visible[label]=visible.get(label,0)+samples
     if not covered: raise ValueError(f'{run}: rival inks did not reach the screen')
-    return dict(frame=index,bodies=len(cmds),rivals=len(rivals),rivals_showing_paint=covered,
-                visible_repainted_pixels=painted,visible_by_fleet_chassis_kit=visible),bgr
+    return dict(frame=index,bodies=len(cmds),rivals=len(rivals),resident_pair=resident['pair'],
+                rivals_showing_paint=covered,visible_repainted_pixels=painted,
+                visible_by_fleet_chassis_kit=visible),bgr
 
 
 def main():

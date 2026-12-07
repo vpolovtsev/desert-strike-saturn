@@ -6,6 +6,7 @@ enum { ART_PHASE=12 };
 extern int camera;
 void hideHudForRebuild(void);
 void art(int id);
+void landscape(int site,int locale);
 void backdropMotion(unsigned frame,int inField);
 void present(void);
 void paintUnits(void);

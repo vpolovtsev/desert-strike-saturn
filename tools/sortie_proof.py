@@ -9,10 +9,12 @@ import numpy as np
 from PIL import Image, ImageDraw
 
 import cel_codec
+from ink_wing import PAIRS, RECORDS, SLOTS, active_records
 
 ROOT = Path(__file__).resolve().parents[1]
 SIZE = (96, 80)
 FRAME_BYTES = 3840
+POSES = 16
 PANEL = (16, 42, 112, 122)
 NAMES = (
     ("Survey Kite", "Anchor Rig", "Horizon Array", "Patchwing", "Beacon Ram"),
@@ -72,9 +74,9 @@ def field_bank(blob,count):
     for start,stop in zip(offsets,(*offsets[1:],len(blob))):
         record=blob[start:stop]
         clut=np.frombuffer(record,dtype='>u2',count=16)
-        tags=struct.unpack_from('>10H',record,32)
+        tags=struct.unpack_from(f'>{POSES}H',record,32)
         pos=[t&32767 for t in tags]+[len(record)]
-        if pos[0]!=52 or tags[0]&32768: raise ValueError('invalid anchor cel')
+        if pos[0]!=32+2*POSES or tags[0]&32768: raise ValueError('invalid anchor cel')
         frames=[]
         for i,(a,b) in enumerate(zip(pos,pos[1:])):
             if not a<b or (a|b|start)&1: raise ValueError('invalid cel span')
@@ -144,7 +146,7 @@ def main(run):
     field_counts=[]
     for idx,(_,frames) in enumerate(banks):
         unique=len({tex.tobytes() for tex in frames})
-        if unique!=10: raise ValueError(f'chassis {idx} has only {unique} distinct poses')
+        if unique!=POSES: raise ValueError(f'chassis {idx} has only {unique} distinct poses')
         field_counts.append(dict(chassis=NAMES[idx//5][idx%5],unique_frames=unique))
 
     motion = {}
@@ -157,33 +159,54 @@ def main(run):
 
     bearings=field_bank((ROOT/'assets/union-turns.bin').read_bytes(),9)
     cuts=(ROOT/'assets/field-cuts.bin').read_bytes()
-    if len(cuts)!=8*24: raise ValueError('wrong field crop count')
-    occupied=[]
-    for g,(clut,frames) in enumerate(banks+bearings):
+    if len(cuts)!=len(PAIRS)*RECORDS*8: raise ValueError('wrong field crop count')
+    groups=banks+bearings
+    for g,(clut,frames) in enumerate(groups):
         if g>=15 and not np.array_equal(clut,banks[(g-15)//3][0]):
             raise ValueError('turns must share their main chassis palette')
-        x,y,w,h,base,step=struct.unpack_from('>4B2H',cuts,8*g)
-        a=0x40000+8*base;b=a+32+10*step*8
-        if a%32: raise ValueError(f'bearing {g} has an unaligned VDP1 CLUT')
-        if step*8<w*h//2 or w%8 or x%4 or x+w>48 or y+h>40:
-            raise ValueError(f'invalid bearing crop {g}')
-        if not any(lo<=a<b<=hi for lo,hi in ((0x40000,0x5c380),(0x61c00,0x67600))):
-            raise ValueError(f'bearing {g} overruns its VDP1 gap')
-        if any(a<d and c<b for c,d in occupied): raise ValueError('two bearings overlap')
-        occupied.append((a,b))
-        for tex in frames:
-            if not np.count_nonzero(tex)==np.count_nonzero(tex[y:y+h,x:x+w]):
-                raise ValueError(f'cropped away visible ink in bearing {g}')
+        if len({tex.tobytes() for tex in frames})!=POSES:
+            raise ValueError(f'bearing {g} does not have {POSES} distinct poses')
+    dimensions={}
+    for pair_no,pair in enumerate(PAIRS):
+        occupied=[]
+        active=set(active_records(pair))
+        for g,(_,frames) in enumerate(groups):
+            cut=cuts[(pair_no*RECORDS+g)*8:(pair_no*RECORDS+g+1)*8]
+            if g not in active:
+                if cut!=bytes(8): raise ValueError(f'pair {pair}: inactive bearing {g} has a cut')
+                continue
+            x,y,w,h,base,step=struct.unpack('>4B2H',cut)
+            a=0x40000+8*base;b=a+32+POSES*step*8
+            if a%32: raise ValueError(f'pair {pair}: bearing {g} has an unaligned VDP1 CLUT')
+            if not w or not h or not step or step*8<w*h//2 or w%8 or x%4 or x+w>48 or y+h>40:
+                raise ValueError(f'pair {pair}: invalid bearing crop {g}')
+            if not any(lo<=a<b<=hi for lo,hi in SLOTS):
+                raise ValueError(f'pair {pair}: bearing {g} overruns its VDP1 gap')
+            if any(a<d and c<b for c,d in occupied):
+                raise ValueError(f'pair {pair}: bearings overlap at {g}')
+            occupied.append((a,b))
+            dim=(x,y,w,h,step)
+            if g in dimensions and dimensions[g]!=dim:
+                raise ValueError(f'pair {pair}: inconsistent crop for bearing {g}')
+            dimensions[g]=dim
+            cropped=[]
+            for tex in frames:
+                crop=tex[y:y+h,x:x+w]
+                if np.count_nonzero(tex)!=np.count_nonzero(crop):
+                    raise ValueError(f'pair {pair}: cropped away visible ink in bearing {g}')
+                cropped.append(crop.tobytes())
+            if len(set(cropped))!=POSES:
+                raise ValueError(f'pair {pair}: cropped bearing {g} has duplicate poses')
 
     gallery.save(run / "sortie-roster.png")
     report = {"run": str(run), "source_assets": {"studio_views": str(studio_path),
               "wing_frames": str(wings_path), "specialist_cluts": str(specialists_path)},
               "opaque_pixel_tolerance": TOLERANCE, "required_match_fraction": MIN_MATCH,
               "armory": matches, "additional_views": extra, "motion": motion,
-              "field_frames": field_counts, "directional_frames":90,
+              "field_frames": field_counts, "directional_frames":9*POSES,
               "gallery": str(run / "sortie-roster.png")}
     (run / "sortie-proof.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-    print(f"Verified {len(matches)} armory captures, 150 poses and 90 directional frames; {run/'sortie-proof.json'}")
+    print(f"Verified {len(matches)} armory captures, {15*POSES} poses and {9*POSES} directional frames; {run/'sortie-proof.json'}")
 
 
 if __name__ == "__main__":

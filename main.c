@@ -46,7 +46,7 @@ static void enterField(void) {
     panSpeed=shoulderFrames=0;
     follow = game.fighting;
     paintUnits();
-    art(1 + locale);
+    landscape(game.mission>=0 ? race*PORTS+game.mission : 33+locale,locale);
     musicPlay(game.mission==BLACK_IRIS ? 6 : 1+race);
     change(FIELD);
 }
@@ -127,7 +127,7 @@ static void briefing(void) {
     dock = node;
     manual = 0;
     change(BRIEF);
-    art(1 + theaterFor(race,node));
+    landscape(race*PORTS+node,theaterFor(race,node));
 }
 static void startReel(int scene, int preview) {
     reel=scene; reelPreview=preview; travel=0;
@@ -476,9 +476,10 @@ static void armory(void) {
     right(202,9,100,UI_VALUE,variant?kitName[race][kind]:!kind && (game.kits&ACE_LICENSE)?aceName[race]:"Standard pattern");
     left(40,23,70,UI_LABEL,"ARMORY / HIRE"); uiNumber(111,23,19,unitCost(race,kind,variant),UI_VALUE);
     right(174,23,95,UI_LABEL,"TREASURY"); uiNumber(274,23,28,game.credits[0],UI_VALUE);
-    static const unsigned char studyCycle[]={0,1,2,3,4,5,8,6,7,9};
+    /* One rest, ten travel and five action cels, all from the packed bearing. */
+    static const unsigned char studyCycle[]={0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15};
     box(8,39,112,86);box(124,39,188,86);
-    armoryCard(race,kind,variant,armoryView,armoryView?0:studyCycle[(frame>>3)%10]);
+    armoryCard(race,kind,variant,armoryView,armoryView?0:studyCycle[(frame>>3)%16]);
     if (!dossierDirty) return;
     dossierDirty=0;
     const Slot *installed=slotAt(0,column,row);
@@ -486,16 +487,19 @@ static void armory(void) {
     Ratings offer=fleetRatings(0,kind,variant);
     int a[]={old.hull,old.shot,old.reach,old.cycle}, b[]={offer.hull,offer.shot,offer.reach,offer.cycle};
     static const unsigned char scales[]={32,10,60,50};
-    static const char *const labels[]={"Hull","Shot","Reach","Cycle / ticks"};
+    static const char *const labels[]={"Hull","Shot","Reach","Cycle ticks"};
     left(131,44,72,UI_LABEL,"RATINGS");
     right(209,44,42,UI_LABEL,installed?"IN CELL":"STOCK");
     right(260,44,44,UI_LABEL,"VIEW");
     for (int i=0;i<4;i++) {
         int y=57+16*i;
-        left(131,y,76,UI_BODY,labels[i]);
+        int direction=(b[i]>a[i])-(b[i]<a[i]);
+        if (i==3) direction=-direction; /* Fewer ticks between shots is better. */
+        cockpitGaugeIcon(131,y-2,i,direction);
+        left(150,y,57,UI_BODY,labels[i]);
         uiNumber(213,y,38,a[i],UI_LABEL);
         uiNumber(266,y,38,b[i],UI_VALUE);
-        comparisonBar(131,y+9,173,a[i],b[i],scales[i],i==3);
+        comparisonBar(150,y+9,154,a[i],b[i],scales[i],i==3);
     }
     box(7,128,306,92);
     left(18,135,284,UI_BODY,variant?kitInfo[race][kind]:units[race][kind].ability);
@@ -515,38 +519,52 @@ static void armory(void) {
 static void procurement(void) {
     if (!dossierDirty) return;
     dossierDirty=0;
-    static const char *const items[]={"Outer sentry","Inner battery","Requisition relay","Hull mesh","Fire control"};
+    static const char *const items[]={"Outer sentry","Inner battery","Req relay","Hull mesh","Fire control"};
+    static const int itemIcon[]={GAUGE_BATTERY,GAUGE_BATTERY,GAUGE_RELAY,GAUGE_DOCTRINE,GAUGE_DOCTRINE};
     static const char *const note[]={"Restore hull and upgrade the gun.",
         "Restore hull and upgrade the gun.","More requisition after each wave."};
     mast("Base works","PROCUREMENT");
     box(7,37,138,135); box(149,37,164,135); box(7,175,306,45);
-    left(17,46,72,UI_LABEL,"SYSTEM"); right(105,46,29,UI_LABEL,"LV");
+    left(17,46,72,UI_LABEL,"SYSTEM");
+    cockpitGaugeIcon(102,42,GAUGE_LEVEL,0);
+    right(119,46,15,UI_LABEL,"LV");
     for (int i=0;i<5;i++) {
         int y=64+20*i;
-        left(20,y,97,i==choice?UI_VALUE:UI_BODY,items[i]);
+        cockpitGaugeIcon(18,y-3,itemIcon[i],0);
+        left(36,y,80,i==choice?UI_VALUE:UI_BODY,items[i]);
         uiNumber(120,y,13,workRank(0,i),UI_VALUE);
     }
     cockpitFocus(12,61+20*choice,128,14);
     worksStudy(race,choice,kind,variant);
     int funds=game.credits[0], cost=price(0,choice);
     int max=workRank(0,choice)==workLimit(choice);
-    left(224,46,53,UI_LABEL,"PRICE");
+    cockpitGaugeIcon(220,42,GAUGE_PRICE,0);
+    left(237,46,39,UI_LABEL,"PRICE");
     if (max) right(277,46,27,UI_VALUE,"MAX"); else uiNumber(277,46,27,cost,UI_VALUE);
-    left(224,62,53,UI_LABEL,"FUNDS"); uiNumber(277,62,27,funds,UI_VALUE);
+    cockpitGaugeIcon(220,58,GAUGE_CREDIT,0);
+    left(237,62,39,UI_LABEL,"FUNDS"); uiNumber(277,62,27,funds,UI_VALUE);
     left(224,78,53,UI_LABEL,max?"":funds>=cost?"LEFT":"SHORT");
     if (max) right(277,78,27,UI_VALUE,"");
     else uiNumber(277,78,27,funds>=cost?funds-cost:cost-funds,funds>=cost?UI_VALUE:UI_ALERT);
     WorkStats quote=workStats(0,choice,kind,variant);
-    static const char *const statName[][3]={{"Hull","Shot","Reach"},{"Wave pay","",""},{"Hull","Cycle / ticks","Shot"}};
-    const char *const *names=statName[choice<2?0:choice==2?1:2];
+    static const char *const statName[][3]={{"Hull","Shot","Reach"},{"Wave pay","",""},{"Hull","Cycle","Shot"}};
+    static const int statIcon[][3]={{GAUGE_HULL,GAUGE_SHOT,GAUGE_REACH},
+        {GAUGE_CREDIT,-1,-1},{GAUGE_HULL,GAUGE_CYCLE,GAUGE_SHOT}};
+    static const int statScale[][3]={{32,10,60},{16,1,1},{32,50,10}};
+    int group=choice<2?0:choice==2?1:2;
+    const char *const *names=statName[group];
     left(156,101,73,UI_LABEL,"EFFECT"); right(223,101,30,UI_LABEL,"NOW"); right(266,101,38,UI_LABEL,max?"AT MAX":"NEXT");
     for (int i=0;i<3;i++) {
         int y=116+17*i;
-        left(156,y,70,UI_BODY,names[i]);
+        int direction=(quote.next[i]>quote.now[i])-(quote.next[i]<quote.now[i]);
+        if (group==2 && i==1) direction=-direction;
+        cockpitGaugeIcon(156,y-2,statIcon[group][i],direction);
+        left(174,y,49,UI_BODY,names[i]);
         if (*names[i]) uiNumber(228,y,25,quote.now[i],UI_LABEL);
         else right(228,y,25,UI_LABEL,"");
         if (*names[i] && !max) uiNumber(276,y,28,quote.next[i],UI_VALUE);
         else right(276,y,28,UI_VALUE,*names[i]?"-":"");
+        comparisonBar(174,y+9,130,quote.now[i],quote.next[i],statScale[group][i],group==2 && i==1);
     }
     left(18,181,196,UI_BODY,*message?message:choice<3?note[choice]:
          variant?kitName[race][kind]:units[race][kind].name);

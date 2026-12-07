@@ -1,0 +1,8 @@
+[
+  {"wait_ms":14000,"key":"START"},{"key":"DOWN"},{"key":"START"},{"wait_ms":850,"capture":"mesa-home"},
+  {"key":"R"},{"wait_ms":1600,"capture":"mesa-mid"},{"key":"START"},{"wait_ms":1200,"capture":"mesa-live"},{"key":"Y"},{"key":"UP"},{"key":"A"},
+  {"wait_ms":500,"key":"RIGHT"},{"wait_ms":400,"key":"R"},{"key":"START"},{"wait_ms":850,"capture":"vault-home"},
+  {"key":"R"},{"wait_ms":1600,"capture":"vault-mid"},{"key":"START"},{"wait_ms":1200,"capture":"vault-live"},{"key":"Y"},{"key":"UP"},{"key":"A"},
+  {"wait_ms":500,"key":"RIGHT"},{"wait_ms":400,"key":"R"},{"key":"START"},{"wait_ms":850,"capture":"fen-home"},
+  {"key":"R"},{"wait_ms":1600,"capture":"fen-mid"},{"key":"START"},{"wait_ms":1200,"capture":"fen-live"}
+]

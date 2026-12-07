@@ -15,15 +15,14 @@
 typedef char FieldVramBounds[(CONTACT_ART+CONTACT_BYTES<=CREST_CLUT &&
                               CREST_ART==CREST_CLUT+32 &&
                               CREST_CLUT+CREST_BYTES==ROAD_ART)?1:-1];
-enum { PANEL_WIDTH=40, MAP_FRAME_BYTES=32*56/2, MAP_GROUP_BYTES=32+3*MAP_FRAME_BYTES,
-       MAP_BYTES=9*MAP_GROUP_BYTES };
+enum { PANEL_WIDTH=40 };
 /* Cropped bearings occupy the chassis slot and the gap before sector hulls. */
 #define TURN_A 0x61c00
 #define PROP_A 0x68a00
 #define PROP_B 0x7ee00
 #define RIVAL_CLUT_BASE 0x7c000
 #define RIVAL_CLUT_END (RIVAL_CLUT_BASE+3*KINDS*2*32)
-typedef char MapVramBounds[(ROAD_ART+MAP_BYTES<=RIVAL_CLUT_BASE &&
+typedef char MapVramBounds[(ROAD_ART+3*(32+8*896)<=RIVAL_CLUT_BASE &&
                             RIVAL_CLUT_BASE%32==0 &&
                             RIVAL_CLUT_END<=PROP_B)?1:-1];
 #define PROP_BYTES 1376
@@ -43,10 +42,10 @@ typedef char ChassisVramBounds[(CHASSIS_VRAM<LANDMARK_BASE &&
                                 SKY_BASE+SKY_COUNT*SKY_BYTES<=TURN_A) ? 1 : -1];
 typedef char SpecialistVramBounds[(PROP_A+3*PROP_BYTES<=SPECIALIST_VRAM &&
                                    SPECIALIST_VRAM+SPECIALIST_BYTES<=BASE_ART) ? 1 : -1];
-extern const Uint32 vistaPack[];
+extern const unsigned char titlePlate[];
 extern const Uint32 portraitPorts[];
 extern const unsigned char slipwayPlate[], irisPlate[];
-static void unpackPlate(const unsigned char *data,int mirror) {
+static void unpackPlate(const unsigned char *data) {
     const Uint16 *colors=(const Uint16 *)data;
     const unsigned char *p=data+512;
     volatile Uint16 *base=(volatile Uint16 *)VDP2_VRAM_A0;
@@ -66,7 +65,6 @@ static void unpackPlate(const unsigned char *data,int mirror) {
             } else for (int i=0;i<n;i++) *dst++=colors[*p++];
             x+=n;
         }
-        if (mirror) for (int x=320;x<512;x++) base[y*512+x]=base[y*512+639-x];
     }
 }
 extern const Uint32 fleetOrbits[];
@@ -102,6 +100,10 @@ extern void sectorBackdrop(void);
 const Uint16 accent[] = {RGB(30, 18, 7), RGB(13, 26, 30), RGB(16, 27, 10)};
 int camera;
 static int currentArt = -1;
+static int fieldSite, residentSite=-1, visibleSite=-1;
+static int submittedCamera;
+#include "groundglass_ground.inc"
+#include "groundglass_relief.inc"
 static int revealArt, revealHud;
 static unsigned phaseTick, phaseBank;
 /* SGL calls this after transferring its VDP2 scroll registers at VBlank. */
@@ -118,12 +120,18 @@ void hideHudForRebuild(void) {
     }
     revealHud=1;
 }
+void landscape(int site,int locale) {
+    fieldSite=site;
+    submittedCamera=camera;
+    art(1+locale);
+}
 void art(int id) {
     int wasPhase=currentArt>=ART_PHASE && currentArt<ART_PHASE+3;
     slScrPosNbg1(0, 0);
-    if (id == currentArt)
+    int land=id>=1 && id<=3;
+    if (id==currentArt && (!land || visibleSite==fieldSite))
         return;
-    if (id>=1 && id<=3) {
+    if (land) {
         static const signed char grade[3][3]={{-19,-18,-7},{-15,-13,3},{-18,-8,-9}};
         slColOffsetAUse(NBG1ON);
         slColOffsetA(grade[id-1][0],grade[id-1][1],grade[id-1][2]);
@@ -145,6 +153,11 @@ void art(int id) {
     slPrioritySpr0(4);
     slPriorityNbg0(7);
     slScrAutoDisp(NBG0ON | NBG1ON);
+    if (land) {
+        if (fieldSite!=residentSite) { groundInstall(fieldSite); residentSite=fieldSite; }
+        reliefInstall(fieldSite); visibleSite=fieldSite;
+        return;
+    }
     if (id == 4) {
         sectorBackdrop();
         return;
@@ -161,14 +174,14 @@ void art(int id) {
         return;
     }
     if (id>=7) {
-        unpackPlate((const unsigned char *)portraitPorts+portraitPorts[id-7],0);
+        unpackPlate((const unsigned char *)portraitPorts+portraitPorts[id-7]);
         return;
     }
     if (id>=5) {
-        unpackPlate(id==5 ? slipwayPlate : irisPlate,0);
+        unpackPlate(id==5 ? slipwayPlate : irisPlate);
         return;
     }
-    unpackPlate((const unsigned char *)vistaPack+vistaPack[id],id!=0);
+    unpackPlate(titlePlate);
 }
 void backdropMotion(unsigned frame,int inField) {
     if (currentArt>=ART_PHASE && currentArt<ART_PHASE+3) {
@@ -337,21 +350,50 @@ static void installRivalCluts(void) {
         }
 }
 
-void paintUnits(void) {
+static void fieldFurniture(void) {
     static int resident;
-    if (resident) { effectsInit(); return; }
+    if (resident) return;
     resident = 1;
     prismInstall();
     const unsigned char *sheet=installSheets(fieldSheets,PROP_A,3,PROP_BYTES);
     sheet=installSheets(sheet,PROP_B,3,PROP_BYTES);
-    sheet=installSheets(sheet,LANDMARK_BASE,3,LANDMARK_BYTES);
-    installSheets(sheet,ROAD_ART,9,MAP_GROUP_BYTES);
+    installSheets(sheet,LANDMARK_BASE,3,LANDMARK_BYTES);
     installRivalCluts();
     volatile Uint16 *v;
     v = (volatile Uint16 *)(SpriteVRAM + SPECIALIST_VRAM);
     for (int i = 0; i < SPECIALIST_BYTES/2; i++) v[i] = specialistCluts[i];
+    v=(volatile Uint16 *)(SpriteVRAM+ELITE_CLUT_BASE);
+    for (int race=0;race<3;race++) {
+        const Uint16 *src=acePalette(race);
+        for (int i=0;i<16;i++) *v++=src[i];
+    }
+    v = (volatile Uint16 *)(SpriteVRAM + BASE_ART);
+    const unsigned char *src=fieldForts;
+    for (int record=0;record<13;record++) {
+        int bytes=record<9 ? FORT_BYTES : record<12 ? RELAY_BYTES : CONTACT_BYTES;
+        int packed=(src[0]<<8)|src[1];
+        src+=2;
+        unpackCel(src,celScratch,bytes);
+        src+=packed;
+        for (int i=0;i<bytes/2;i++) *v++=celScratch[i];
+        if (record==8) src=fieldFittings;
+    }
+}
+/* Banks never change while a match is running. A third fleet cannot enter
+   an existing battle; its memory can safely host the active fleet's cels. */
+static const unsigned char *activeCuts;
+void paintUnits(void) {
+    fieldFurniture();
+    effectsInit();
+    int a=game.race[0],b=game.race[1];
+    int pair=(a==2 || b==2)?((a==1 || b==1)?2:1):0;
+    const unsigned char *cuts=fieldCuts+pair*(3*KINDS+9)*8;
+    if (activeCuts==cuts) return;
+    activeCuts=cuts;
+    volatile Uint16 *v;
     for (int k=0;k<3*KINDS+9;k++) {
-        const unsigned char *cut=fieldCuts+8*k;
+        const unsigned char *cut=cuts+8*k;
+        if (!cut[2]) continue;
         const Uint32 *bank=k<3*KINDS?wingFrames:meridianTurns;
         const Uint16 *record=(const Uint16 *)((const unsigned char *)bank+bank[k<3*KINDS?k:k-3*KINDS]);
         int stride=fieldUnits(cut,6)*8, rowWords=cut[2]/4;
@@ -371,23 +413,6 @@ void paintUnits(void) {
             for (int i=rowWords*cut[3];i<stride/2;i++) *v++=0;
         }
     }
-    v=(volatile Uint16 *)(SpriteVRAM+ELITE_CLUT_BASE);
-    for (int race=0;race<3;race++) {
-        const Uint16 *src=acePalette(race);
-        for (int i=0;i<16;i++) *v++=src[i];
-    }
-    v = (volatile Uint16 *)(SpriteVRAM + BASE_ART);
-    const unsigned char *src=fieldForts;
-    for (int record=0;record<13;record++) {
-        int bytes=record<9 ? FORT_BYTES : record<12 ? RELAY_BYTES : CONTACT_BYTES;
-        int packed=(src[0]<<8)|src[1];
-        src+=2;
-        unpackCel(src,celScratch,bytes);
-        src+=packed;
-        for (int i=0;i<bytes/2;i++) *v++=celScratch[i];
-        if (record==8) src=fieldFittings;
-    }
-    effectsInit();
 }
 /* Sort world footprints, not view-relative quotients. Panning must never
    change the order of two stationary actors which overlap on screen. */
@@ -453,19 +478,23 @@ static void drawVehicle(int s, int i) {
     /* A reloading chassis can still be pursuing a new target. Drive its
        gait from the simulation's range decision, not a guessed cooldown. */
     static const unsigned char stride[3][KINDS]={{0,1,1,0,1},{1,0,1,1,0},{0,0,1,0,1}};
-    static const unsigned char gait[]={1,1,1,2,2,2,3,3,3,4,4,4,5,5,5,5};
+    /* Ten keys sampled over 32 ticks, without an integer division in the
+       80-body render loop. Successive keys describe one complete gait. */
     int pose=0;
-    if (v->flash) pose=v->flash>=5?6:v->flash>=3?7:9;
-    else if (game.fighting && pursuing[s][i])
-        pose=gait[((game.tick>>stride[race][k])+i*3)&15];
-    else if (game.fighting && v->cooldown>0 && v->cooldown<=5) pose=8;
+    if (v->flash) {
+        static const unsigned char discharge[]={15,15,14,13,12,12,11};
+        pose=discharge[v->flash>6?6:v->flash];
+    } else if (game.fighting && pursuing[s][i]) {
+        unsigned phase=((game.tick>>(stride[race][k]))+i*7)&31;
+        pose=1+((phase*10)>>5);
+    } else if (game.fighting && v->cooldown>0 && v->cooldown<=4) pose=11;
     int idx=chassisIndex(race,k), bearing=idx;
     if (!race && k<3) {
         static const signed char angle[]={-1,0,-1,1,1,2,1,-1};
         int a=angle[v->facing];
         if (a>=0) bearing=3*KINDS+k*3+a;
     }
-    const unsigned char *cut=fieldCuts+8*bearing;
+    const unsigned char *cut=activeCuts+8*bearing;
     int addr=CHASSIS_VRAM+fieldUnits(cut,4)*8;
     SPRITE sprite = {0};
     Point facing = heading[v->facing];
@@ -519,13 +548,10 @@ static void mapPanel(Point a,Point b,Point c,Point d,int material,int phase,int 
         (a.u>=320 && b.u>=320 && c.u>=320 && d.u>=320) ||
         (a.v<0 && b.v<0 && c.v<0 && d.v<0) ||
         (a.v>=224 && b.v>=224 && c.v>=224 && d.v>=224)) return;
-    int addr=ROAD_ART+material*MAP_GROUP_BYTES;
     SPRITE sprite = {0};
     sprite.CTRL = 2;
     sprite.PMOD = 0xc8;   /* opaque RGB lookup, no end codes */
-    sprite.COLR = addr/8;
-    sprite.SIZE = (4 << 8) | rows;
-    sprite.SRCA = (addr+32+phase*MAP_FRAME_BYTES+row*16)/8;
+    groundPanel(&sprite,material,phase,row,rows);
     sprite.XA = a.u - 160;
     sprite.YA = a.v - 112;
     sprite.XB = b.u - 160;
@@ -546,7 +572,7 @@ static void terrainDetail(int u,int loc,int phase) {
     if ((game.mission==-2 ? (u%400>=200) : (u>=200 && u<400))) {
         int v = loc == 0 ? 0 : loc == 1 ? 28 : 48;
         int width = loc == 0 ? 32 : loc == 1 ? 24 : 32;
-        road(u,v,width,loc*3+1,phase,486);
+        road(u,v,width,1,phase,486);
         /* Broken survey marks describe the perimeter without painting over
            the induction inlay, stone berm or flooded shelf that they mark. */
         int edge=loc==2?v:v+width-1;
@@ -581,7 +607,27 @@ static void shore(int u,int col,int side,int loc,int phase) {
         Point c=project(u+PANEL_WIDTH,basinEdge(col+1,i,side),z[i]);
         Point d=project(u,basinEdge(col,i,side),z[i]);
         const unsigned char *crop=crops[side][i-1];
-        mapPanel(a,b,c,d,loc*3+2,phase,crop[0],crop[1],502+i);
+        mapPanel(a,b,c,d,2,phase,crop[0],crop[1],502+i);
+        a=d;b=c;
+    }
+}
+/* Connect the raised VDP1 berm to a foundation painted on the VDP2 plain.
+   Each shared contour is sampled at both edges of the access way. */
+static void approach(int center,int loc) {
+    if (center<camera-285 || center>camera+165) return;
+    int left=center-5,right=center+5,cl=left/PANEL_WIDTH,cr=right/PANEL_WIDTH;
+    Point a=project(left,1,0),b=project(right,1,0);
+    for (int band=1;band<=4;band++) {
+        int vl=-78,vr=-78,h=0;
+        if (band<4) {
+            vl=shoreLine(cl,left-cl*PANEL_WIDTH,band,0);
+            vr=shoreLine(cr,right-cr*PANEL_WIDTH,band,0);
+            h=shoreZ[loc][0][band];
+        }
+        Point c=project(right,vr,h),d=project(left,vl,h);
+        quad(a,b,c,d,spurBed,484);
+        Point p={a.u+2,a.v+1},q={d.u+2,d.v+1};
+        quad(a,p,q,d,spurRim,483);
         a=d;b=c;
     }
 }
@@ -737,27 +783,31 @@ static void tacObjective(unsigned frame) {
 #include "prism_land.inc"
 void arena(int column, int row, int planning, unsigned frame) {
     int loc = game.locale;
-    slScrPosNbg1((camera-85)*4096,0);
+    /* NBG1 registers latch one presentation BEFORE the VDP1 list built
+       below reaches scanout. Feed the matching previously submitted camera. */
+    slScrPosNbg1((submittedCamera&511)*65536,((submittedCamera>>1)&255)*65536);
+    submittedCamera=camera;
     /* Inverse isometric x/y bounds: all visible ground, even beyond either
        base cap. Offscreen portions are rejected with the projected corners. */
     int first=(camera-260)/PANEL_WIDTH-1, last=(camera+225)/PANEL_WIDTH+1;
-    int phase=(first+30)%3;
     for (int col=first;col<=last;col++) {
         int u=col*PANEL_WIDTH;
-        road(u,0,WIDTH,loc*3,phase,490);
+        road(u,0,WIDTH,0,col,490);
         for (int side=0;side<2;side++) {
-            shore(u,col,side,loc,phase);
+            shore(u,col,side,loc,col);
             if (u>=0 && u<(game.mission==-2?TAC_LENGTH:LENGTH) &&
-                ((col+side)&1)==0) basinProp(u,side,loc);
+                ((col+side+fieldSite)&3)==0) basinProp(u,side,loc);
         }
-        if (game.mission!=-2) terrainDetail(u,loc,phase);
+        if (game.mission!=-2) terrainDetail(u,loc,col);
         if (game.mission==7) irisGrid(u);
-        if (++phase==3) phase=0;
     }
-    installation(157,loc,frame); installation(344,loc,frame); installation(518,loc,frame);
+    int junction=20+(2+(fieldSite*3)%7)*40;
+    approach(junction,loc);
+    if (junction+512<(game.mission==-2?TAC_LENGTH:LENGTH)) approach(junction+512,loc);
+    int anchor=102+(fieldSite*29%90);
+    installation(anchor,loc,frame); installation(anchor+321,loc,frame);
     if (game.mission==-2) {
-        installation(705,loc,frame); installation(892,loc,frame);
-        installation(1059,loc,frame);
+        installation(anchor+651,loc,frame);
         prismGates(frame);
         tacObjective(frame);
     } else {

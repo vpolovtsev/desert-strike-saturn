@@ -1,5 +1,6 @@
 #include <sgl.h>
 #include "atmosphere.h"
+#include "display.h"
 
 extern const Uint16 skyObjects[];
 enum { DUST, TENDER, VEIL, GLIDER, SEED, MOTHS, SATELLITE, COMET };
@@ -30,8 +31,8 @@ static void stroke(int x, int y, int u, int v, Uint16 color) {
     slSetSprite(&p, 511 * 65536);
 }
 
-static void theaterSky(int biome,unsigned t,int pan) {
-    int x=drift(t,2,118)-pan/8, far=drift(t,4,163)-pan/32;
+static void theaterSky(int biome,unsigned t) {
+    int x=drift(t,2,118), far=drift(t,4,163);
     if (biome==0) {
         sprite(DUST,far,49,98,19,4,0,0,511);
         sprite(DUST,far-148,55,67,12,2,0,1,511);
@@ -47,6 +48,14 @@ static void theaterSky(int biome,unsigned t,int pan) {
         sprite(SEED,x,38+triangle(t>>1)/5,48,31,triangle(t>>1)/8,1,0,510);
         sprite(MOTHS,x+51,62+triangle(t+27)/8,36,13,1,triangle(t)/11,0,510);
     }
+}
+/* A local flight line, not a horizon fixed to screen Y. A pattern repeats
+   every 512 world units, the same interval as the noninteractive settlement. */
+static void fieldTraffic(int biome,unsigned t,int view) {
+    static const unsigned char craft[]={TENDER,GLIDER,MOTHS},span[]={24,22,18};
+    int u=view+(((int)(t>>3)-view+327)&511)-327;
+    Point p=project(u,-82,6+triangle(t>>2)/16);
+    sprite(craft[biome],p.u-10,p.v-8,span[biome],10,1,0,0,510);
 }
 static void stars(unsigned t) {
     static const short xx[]={18,91,156,240,302,226,109,75};
@@ -72,7 +81,8 @@ void atmosphere(int artId,unsigned frame,int camera,int activeField) {
     }
     unsigned t=frame-since;
     if (artId<=3) {
-        theaterSky(artId-1,t,activeField?camera-85:0);
+        if (activeField) fieldTraffic(artId-1,t,camera);
+        else theaterSky(artId-1,t);
     } else if (artId==6) {
         /* Luminous knots follow the plate's inclined accretion band. No opaque
            geometry over the dark event horizon: the far arc passes behind it. */

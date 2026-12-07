@@ -43,7 +43,7 @@ static void launch(void) {
     tacStart(fleet,chapter); course=0; result=0;
     camera=game.field[0][tac.lead].position.u;
     if (camera<85) camera=85; else if (camera>TAC_LENGTH-85) camera=TAC_LENGTH-85;
-    paintUnits(); art(1+game.locale); musicPlay(1+fleet); page(LIVE);
+    paintUnits(); landscape(24+fleet*3+chapter,game.locale); musicPlay(1+fleet); page(LIVE);
 }
 static int sign(int n) { return (n>0)-(n<0); }
 int expeditionInput(Uint16 down,Uint16 press) {

@@ -3,11 +3,11 @@
 
 /* Packed records expand to uncropped 48x40 frames for CPU-side consumers. */
 #include "display.h"
-enum { FRAME_BYTES = 48*40/2, FIELD_POSES = 10, CHASSIS_VRAM = 0x40000 };
+enum { FRAME_BYTES = 48*40/2, FIELD_POSES = 16, CHASSIS_VRAM = 0x40000 };
 enum { SPECIALIST_VRAM = 0x69a20, SPECIALIST_BYTES = 3*KINDS*32 };
 extern const Uint32 wingFrames[];
-/* Per chassis: left, top, width, height, then big-endian palette offset
-   and pose stride, both in eight-byte units. */
+/* Three 24-bearing commission layouts: 01, 02, 12. A zero width is absent.
+   Active record: L/T/W/H, then BE16 address and stride in eight-byte units. */
 extern const unsigned char fieldCuts[];
 extern const Uint32 studioViews[];
 extern const Uint16 specialistCluts[];

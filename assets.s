@@ -1,8 +1,8 @@
 .section .rodata
     .align 2
-    .global _vistaPack
-_vistaPack:
-    .incbin "assets/vistas.lz"
+    .global _titlePlate
+_titlePlate:
+    .incbin "assets/title.lz"
     .align 2
     .global _wingFrames
 _wingFrames:
@@ -71,3 +71,11 @@ _ordnanceAtlas:
     .global _prismPlates
 _prismPlates:
     .incbin "assets/prism-faces.bin"
+    .align 2
+    .global _groundglassGround
+_groundglassGround:
+    .incbin "assets/groundglass-ground.bin"
+    .align 2
+    .global _groundglassRelief
+_groundglassRelief:
+    .incbin "assets/groundglass-relief.bin"

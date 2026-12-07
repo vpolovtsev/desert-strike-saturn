@@ -437,6 +437,51 @@ void comparisonBar(int x, int y, int w, int a, int b, int scale, int lowerBetter
         for (int i = 3; i < newWidth; i += 4)
             solid(x + i, y + 3, 1, 1, palettes[theme].edge);
 }
+/* A 15-pixel instrument has a nine-pixel pictogram and a separate
+   direction indicator. Shapes, not just colors, convey the comparison. */
+void cockpitGaugeIcon(int x, int y, int icon, int direction) {
+    static const unsigned short glyph[][9] = {
+        {0x07c,0x082,0x101,0x101,0x101,0x101,0x082,0x044,0x038}, /* hull */
+        {0x010,0x018,0x01c,0x1ff,0x1ff,0x1ff,0x01c,0x018,0x010}, /* shot */
+        {0x000,0x082,0x101,0x000,0x1ff,0x000,0x101,0x082,0x000}, /* reach */
+        {0x07c,0x082,0x101,0x111,0x119,0x101,0x101,0x082,0x07c}, /* cycle */
+        {0x07c,0x082,0x139,0x121,0x139,0x109,0x139,0x082,0x07c}, /* credit */
+        {0x010,0x038,0x054,0x092,0x010,0x038,0x07c,0x0fe,0x1ff}, /* battery */
+        {0x101,0x082,0x054,0x038,0x010,0x010,0x038,0x054,0x092}, /* relay */
+        {0x010,0x038,0x07c,0x0fe,0x1ff,0x010,0x010,0x038,0x07c}, /* doctrine */
+        {0x070,0x088,0x104,0x122,0x151,0x0a2,0x044,0x028,0x010}, /* price */
+        {0x010,0x038,0x054,0x092,0x111,0x010,0x010,0x010,0x07c}  /* level */
+    };
+    const CockpitPalette *p=&palettes[theme];
+    if (icon<0) {
+        for (int j=0;j<15;j++) for (int i=0;i<15;i++)
+            pixel(x+i,y+j,uiPaper(x+i,y+j));
+        return;
+    }
+    solid(x,y,15,15,p->paper);
+    for (int j=0;j<15;j++) for (int i=0;i<15;i++) {
+        int edge = theme==0 ? (i==0 || i==14 || j==0 || j==14) && i+j>=2 && i+14-j>=2 && 14-i+j>=2 && 28-i-j>=2 :
+                   theme==1 ? (j==0 || j==14) && i>=2 && i<=12 || (i==0 || i==14) && j>=2 && j<=12 :
+                   (j==0 || j==14) && i>=4 && i<=10 || (i==0 || i==14) && j>=4 && j<=10 ||
+                   (i==1 || i==13) && (j==2 || j==12);
+        if (edge) pixel(x+i,y+j,p->edge);
+    }
+    if (icon>=0 && icon<10)
+        for (int j=0;j<9;j++) for (int i=0;i<9;i++)
+            if (glyph[icon][j] & (1 << (8-i))) pixel(x+1+i,y+3+j,p->trim);
+    if (direction>0) {
+        pixel(x+12,y+3,p->ink);
+        solid(x+11,y+4,3,1,p->ink);
+        solid(x+12,y+5,1,5,p->ink);
+    } else if (direction<0) {
+        solid(x+12,y+4,1,5,p->ink);
+        solid(x+11,y+9,3,1,p->ink);
+        pixel(x+12,y+10,p->ink);
+    } else {
+        solid(x+11,y+6,3,1,p->muted);
+        solid(x+11,y+8,3,1,p->muted);
+    }
+}
 /* Sample the same inclusive gate bounds used by tactical movement. */
 static int gateBlocked(const TacGate *g, int u, int v) {
     return u >= g->u0 && u <= g->u1 &&
