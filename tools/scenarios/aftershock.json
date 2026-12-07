@@ -1,0 +1,7 @@
+[
+  {"wait_ms":14000,"key":"START"}, {"key":"C"}, {"wait_ms":550,"state":"approach","capture":"approach"},
+  {"wait_ms":950,"state":"strikes","capture":"strikes"},
+  {"wait_ms":2400,"state":"aftermath","capture":"aftermath"},
+  {"key":"DOWN","hold_ms":1300}, {"key":"RIGHT","hold_ms":900,"state":"away","capture":"away"},
+  {"key":"Z"}, {"wait_ms":600,"state":"return","capture":"return"}
+]

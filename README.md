@@ -4,7 +4,7 @@
 
 ## Play
 
-Run `play.cmd` on Windows, or extract `build/Desert-Strike-Field-Command.zip` and open **`game.cue`** in a Saturn emulator. Keep the ISO and **seven** numbered WAVs alongside it. Opening the ISO alone omits the soundtrack.
+Run `play.cmd` on Windows, or extract `build/Desert-Strike-Aftershock.zip` and open **`game.cue`** in a Saturn emulator. Keep the ISO and **seven** numbered WAVs alongside it. Opening the ISO alone omits the soundtrack.
 
 Press **Start** at the title. **Left/Right** selects a fleet, **Up/Down** switches Campaign / Free Skirmish, **X** toggles that faction's guidance, and **C** restores the last battle checkpoint. In skirmish, shoulders choose the theater; every chassis and kit is available. In campaign, **Start** opens the navigation chart.
 
@@ -92,7 +92,7 @@ Each carrier has its own interior, exterior, orbital sky and launch sounds. **Wa
 
 The star chart marks your destination with a moving vector instrument. Open space between ports plays as a Meridian induction conduit, a Court prism gallery or a living Choir passage. The visual reference is the [classic polar tunnel](https://lodev.org/cgtutor/tunnel.html); the material designs are original. VDP2 cycles a 256-color palette over one indexed map while VDP1 draws the banking ship. **Start** still skips straight to the dispatch.
 
-Copper Mesa has a graded track and exposed sediment; the Gilded Vault has basalt pavers and paired induction traces; Suture Fen has silt banks and flooded shoals. The ground is one continuous surface through both bases. The marks at midfield still describe the same tactical zones. Shoulder pans move geometry, units and texture together without changing their depth order.
+Copper Mesa has wind-cut benches and exposed shale; the Gilded Vault has chipped pavers on graded terraces; Suture Fen has low peat flats and raised banks. Units, contact shadows, cursor, roads and foundations follow the same elevation. Impacts dig out dusty bowls, split masonry or tear open the wet ground. Repeated hits deepen a nearby crater; heavy shots and structural collapse leave larger wounds. Up to 40 sites remain across waves and camera pans. Scars are visual: slopes don't block shots or change range, and loading a checkpoint starts with unscarred terrain.
 
 Sentries, batteries and command cores have two working poses and a separate wreck. Meridian emplacements carry rotating optics and paired coil rails; Court defenses suspend lenses inside open gilt arches; Choir batteries grow twin chimneys under a ribbed hive. A disabled defense stays on the field as broken hardware or shell. The midfield uplink changes its lens and corner lights from amber to friendly teal or hostile red. Ground shadows darken the actual terrain without covering team marks.
 

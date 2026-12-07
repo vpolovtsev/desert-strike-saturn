@@ -51,7 +51,10 @@ def scenario(expeditions=False):
             if port in (0, 5, 7):
                 key('START', 650)
             label = f'p{fleet}-{port}'
-            steps.append({'wait_ms': 650, 'state': label, 'capture': label})
+            # The story reel's field cut builds the landscape before the
+            # planning camera settles. Capture the field, not that upload.
+            steps.append({'wait_ms': 2200 if port in (0, 5, 7) else 650,
+                          'state': label, 'capture': label})
             key('Y'); key('UP'); key('A', 350)  # command -> return to chart
         key('B', 500)
     if expeditions:

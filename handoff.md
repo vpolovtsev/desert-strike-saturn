@@ -1,6 +1,6 @@
 # Desert Strike Saturn — The Signal Run: Black Iris
 
-Extract **`build/Desert-Strike-Field-Command.zip`** and launch **`game.cue`** with its ISO and seven WAVs alongside it, or use `play.cmd`. Start → choose a fleet. **Y** at the registry or chart opens the nine Prism Front expeditions. Start at the registry opens the campaign chart; Up/Down selects free skirmish and Z replays the carrier launch.
+Extract **`build/Desert-Strike-Aftershock.zip`** and launch **`game.cue`** with its ISO and seven WAVs alongside it, or use `play.cmd`. Start → choose a fleet. **Y** at the registry or chart opens the nine Prism Front expeditions. Start at the registry opens the campaign chart; Up/Down selects free skirmish and Z replays the carrier launch.
 
 ## Playable state
 
@@ -10,7 +10,16 @@ Extract **`build/Desert-Strike-Field-Command.zip`** and launch **`game.cue`** wi
 - Launch and extraction are real-time VDP1 sequences over four VDP2 orbital skies. Original oscillator score *Event Horizon* is CD track 08.
 - Battle v4 is **3,392 bytes**: v3's complete 3,232-byte prefix plus 40 pairs of order coordinates. V2 and v3 purchases each receive a disjoint 2×2 bay; an in-progress encounter translates intact rather than pulling units apart to their new homes. Pilot v3 and its two generations are independent. Prototype v1 battles remain incompatible.
 
-## Field Command pressing
+## Aftershock pressing
+
+- Mesa shale benches, Vault terraces and Fen banks rise **0–21 native pixels**. Twelve tiled mineral beds have localized salt plates, seams, ruts and root cuts; the grade shades and displaces the whole world-registered NBG1 plane. Units, contact shadows, equipment, forts, ground cursors and weapon effects use the same projection. No gameplay height modifier, sight obstruction or pathfinding change.
+- Weapon arrivals, contact strikes and hull or fort losses leave material-specific hollows. Up to **40** world-space scars per field. Close hits merge and deepen to **four pixels**; a full pool replaces the oldest distinct site. Scars survive a pan or between-wave planning; loading another battle or restoring a journal clears them. Battle v4 and pilot v3 layouts are unchanged.
+- `build/qa/aftershock/groundglass-proof.json`: captured all 24 campaign locations and nine expeditions from the extracted CUE with a navigation fixture. All **4,325,376** backdrop texels matched the height-and-light reference; between 17,893 and 32,163 exposed ground pixels matched the live camera per site. The three free-skirmish planes also matched in the impact exercises. `field-postcards.png` shows six native mission crops.
+- `build/qa/aftershock/impact-proof.json`: all three staged skirmishes changed from unbroken ground to four, three and four persistent sites. Verified the same world coordinates and native scar pigments after panning away and returning. Meridian and Choir ground contacts followed a two-pixel depression; the dense salvo reached depth four. `impact-reel.webp` uses actual Mednafen movie frames. `basin-capacity.txt` records the native eviction, merge and height-seam checks.
+- `dev.cmd test` passed; `dev.cmd build` verified 23 packed sizes and 20 VDP1 ranges. `__bend=0x060BF884`, **1,916 bytes** below `WORK_AREA`. The 48,460-byte relief bank is four bytes smaller than Field Command’s; nine wound cels add 1,178 bytes linked and occupy `[0x7B500,0x7BE20)` with their CLUT. Project a height with three SH-2 multiplies and no divide (`relief-height-sh2.txt`); terrain is shaded on site entry, not on every pan.
+- Nine ZIP members checked, SHA-256 `cd383b7d13de303b34ab2dae8af855a2be3efdcf07f5811f7cf7f11be5be6273`. `build/qa/aftershock/pressure-raster.log`: 40 versus 40 alive, 80 on-screen bodies and **7,017/7,017** comparable body pixels matched. `field-command-proof.json` covers restored orders; `motion/motion-proof.json` covers deployment animation in all three fleets. Emulator raster evidence, not physical Saturn frame pacing or CRT sign-off.
+
+## Field Command pressing (previous)
 
 - Ordinary combat is **600×176**; expeditions keep their authored 1,080×80 routes. The 8×10 staging ground holds up to 20 purchases. Touch any covered cell to lift or refit; the preview outlines its full footprint, shows illegal fits in orange and plots its weapon envelope. Targeting measures the gap to the hull and resolves simultaneous damage. The Ram, Fang and Stag are fast contact attackers that punish unscreened guns.
 - Live free-skirmish helm: **D-pad** aims in screen space; **A** moves/holds, **B** resumes pursuit, **C** cycles units, **X** toggles whole-flight orders, **Z** tracks the selected unit. A flight spreads about its post, firing in reach. Camera moves in both world axes, with a dead zone around the cursor. Campaign waves remain automatic.

@@ -105,6 +105,7 @@ static int currentArt = -1;
 static int fieldSite, residentSite=-1, visibleSite=-1;
 static Point submittedScroll;
 #include "groundglass_ground.inc"
+#include "terrain_height.inc"
 #include "groundglass_relief.inc"
 static int revealArt, revealHud;
 static unsigned phaseTick, phaseBank;
@@ -157,6 +158,7 @@ void art(int id) {
     slScrAutoDisp(NBG0ON | NBG1ON);
     if (land) {
         if (fieldSite!=residentSite) { groundInstall(fieldSite); residentSite=fieldSite; }
+        terrainScarsPalette((const volatile Uint16 *)(SpriteVRAM+GG_BASE+2*GG_GROUP_BYTES));
         reliefInstall(fieldSite); visibleSite=fieldSite;
         return;
     }
@@ -217,10 +219,16 @@ void present(void) {
         slTVOn();
     }
 }
-Point project(int u, int v, int z) {
+Point projectSurface(int u,int v,int z) {
     /* Snap world and camera independently. Odd camera positions must translate
        the whole field, not reshape every other edge of the tessellation. */
-    Point p = {200+u-v-scrollX(),91+((u+v)>>1)-scrollY()-z};
+    int x=200+u-v,y=91+((u+v)>>1);
+    Point p={x-scrollX(),y-scrollY()-z-reliefHeight(x,y)};
+    return p;
+}
+Point project(int u,int v,int z) {
+    Point p=projectSurface(u,v,z);
+    p.v+=terrainDent(u,v);
     return p;
 }
 static void quad(Point a, Point b, Point c, Point d, Uint16 color, int depth) {
@@ -240,13 +248,15 @@ static void quad(Point a, Point b, Point c, Point d, Uint16 color, int depth) {
 }
 
 static void tile(int u, int v, int w, int d, int z, Uint16 color, int depth) {
-    int x=200+u-v-scrollX();
-    int sum=u+v;
-    int y=91+(sum>>1)-scrollY()-z;
-    Point a={x,y}, b={x+w,y+((sum+w)>>1)-(sum>>1)};
-    Point c={x+w-d,y+((sum+w+d)>>1)-(sum>>1)};
-    Point e={x-d,y+((sum+d)>>1)-(sum>>1)};
-    quad(a,b,c,e,color,depth);
+    Point a=project(u,v,z);
+    if (w<=5 && d<=5) {
+        /* One ground sample for a single small fitting, rather than four. */
+        int parity=(u+v)&1;
+        quad(a,(Point){a.u+w,a.v+((parity+w)>>1)},
+               (Point){a.u+w-d,a.v+((parity+w+d)>>1)},
+               (Point){a.u-d,a.v+((parity+d)>>1)},color,depth);
+    } else
+        quad(a,project(u+w,v,z),project(u+w,v+d,z),project(u,v+d,z),color,depth);
 }
 
 Uint16 celScratch[FORT_BYTES/2];
@@ -736,6 +746,7 @@ void arena(unsigned frame) {
         basinProp(u,(u/80+fieldSite)&1,loc);
     }
     if (game.mission!=-2) terrainPocket(loc);
+    terrainScarsDraw();
     if (game.mission==BLACK_IRIS)
         for (int u=PULSE_MIN_U;u<PULSE_MAX_U;u+=40) irisGrid(u);
     livingLand(fieldSite,frame);
@@ -773,9 +784,10 @@ void deploymentGrid(int column,int row,int kind,int variant,int moving) {
         rails(b.u-7,b.v-7,16*f.u-2,16*f.v-2,RGB(11,21,20),461);
     }
     for (int c=0;c<COLUMNS;c++) for (int r=0;r<ROWS;r++) {
-        Point b=cell(0,c,r),s=project(b.u,b.v,0);
-        if (s.u>=0 && s.u<320 && s.v>=26 && s.v<164)
-            tile(b.u-1,b.v-1,2,2,0,RGB(19,20,17),463);
+        Point b=cell(0,c,r),s=project(b.u-1,b.v-1,0);
+        if (s.u>=-2 && s.u<322 && s.v>=24 && s.v<164)
+            quad(s,(Point){s.u+2,s.v+1},(Point){s.u,s.v+2},
+                   (Point){s.u-2,s.v+1},RGB(19,20,17),463);
     }
     rails(p.u-8,p.v-8,16*size.u,16*size.v,fit?RGB(13,31,24):RGB(31,13,8),450);
     int reach=fleetRatings(0,kind,variant).reach;

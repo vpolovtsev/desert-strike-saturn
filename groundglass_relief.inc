@@ -6,9 +6,8 @@ static const unsigned char *reliefRecord(int index) {
 }
 /* Sample two intersecting brush strokes in world coordinates, not screen
    rectangles: wheel ruts, fitted stone walks, or braided silt and water. */
-static void reliefTrails(volatile Uint16 *plane,const volatile Uint16 *stone,int site,int biome) {
+static void reliefTrails(volatile Uint16 *plane,int site,int biome) {
     static const signed char bend[16]={0,6,17,20,14,5,-3,-10,-6,3,13,22,19,8,-2,-7};
-    Uint16 ink[16];for (int i=0;i<16;i++) ink[i]=stone[i];
     for (int branch=0;branch<2;branch++) {
         int segments=branch?5:10;
         const volatile Uint16 *bank=(volatile Uint16 *)(SpriteVRAM+GG_BASE+(branch?2:0)*GG_GROUP_BYTES)+16;
@@ -38,7 +37,7 @@ static void reliefTrails(volatile Uint16 *plane,const volatile Uint16 *stone,int
                         if ((noise&63)<4) continue;
                     } else shade=rim?6:2+(grain>>3)+(((t+h*3)&31)<2);
                     int x=(200+u-v)&511,y=(91+((u+v)>>1))&255;
-                    plane[y*512+x]=ink[shade];
+                    plane[y*512+x]=shade;
                 }
             }
         }
@@ -50,8 +49,6 @@ static void reliefInstall(int site) {
     const volatile Uint16 *shore=(volatile Uint16 *)(SpriteVRAM+GG_BASE+2*GG_GROUP_BYTES);
     volatile Uint16 *plane=(volatile Uint16 *)VDP2_VRAM_A0;
     /* Doubled mineral-grain texels; landmarks retain native one-pixel lines. */
-    Uint32 pairs[16];
-    for (int n=0;n<16;n++) pairs[n]=((Uint32)shore[n]<<16)|shore[n];
     for (int strip=0;strip<4;strip++) {
         unpackCel(reliefRecord(scene[0]*4+strip),celScratch,1024);
         const unsigned char *s=(unsigned char *)celScratch;
@@ -60,17 +57,21 @@ static void reliefInstall(int site) {
             for (int x=0;x<128;x+=2) {
                 int b=*s++;
                 for (int k=0;k<2;k++) {
-                    Uint32 word=pairs[k?(b&15):(b>>4)];int at=x+k;
+                    unsigned index=k?(b&15):(b>>4);
+                    Uint32 word=(index<<16)|index;int at=x+k;
                     dst[at]=dst[at+128]=dst[at+256]=dst[at+384]=word;
                     dst[at+32768]=dst[at+32896]=dst[at+33024]=dst[at+33152]=word;
                 }
             }
         }
     }
-    reliefTrails(plane,shore,site,currentArt-1);
+    reliefTrails(plane,site,currentArt-1);
+    reliefPrepare(site,currentArt-1);
+    reliefWarp(plane,shore);
     const unsigned char *cmd=scene+34;
     for (int j=0;j<scene[1];j++,cmd+=4) {
         int x0=(cmd[2]<<8)|cmd[3],y0=cmd[1];
+        y0-=reliefHeight(x0+48,y0+55);
         int id=cmd[0];
         unpackCel(reliefRecord(id<19?48+id:103+id-19),celScratch,96*76/2);
         const unsigned char *s=(unsigned char *)celScratch;

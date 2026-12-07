@@ -130,7 +130,7 @@ def scene_candidates(game, camera, biome):
     slots = proof.integer(game, 88)
     proof.require(0 < count <= 40 and 0 < slots <= 20,
                   f'biome {biome}: invalid allied count or roster')
-    units = [proof.project(*proof.position(game, i), camera) for i in range(count)]
+    units = [proof.project(*proof.position(game, i), camera,33+biome) for i in range(count)]
     # deploy() emits both Tick Twins consecutively for one roster slot.
     assemblies, cursor = [], 0
     for slot in range(slots):
@@ -140,27 +140,16 @@ def scene_candidates(game, camera, biome):
         assemblies.append(list(range(cursor, cursor + copies)))
         cursor += copies
     proof.require(cursor == count, f'biome {biome}: roster/count mismatch')
-    forts = [proof.project(u, 88, camera) for u in (42, 23, 7)]
+    forts = [proof.project(u, 88, camera,33+biome) for u in (42, 23, 7)]
     habitats, landmarks = [], []
     for obj, x, y in itinerary(33 + biome):
-        x = ((x + 48 - camera[0] + camera[1] - 40 + 40) & 511) - 40
-        y = ((y + 55 - ((camera[0] + camera[1] - 40) >> 1) + 24) & 255) - 24
+        x,y=proof.habitat_project(x,y,camera,33+biome)
         if obj >= 19:
             habitats.append((obj, x, y))
         elif obj in (3, 4):
             landmarks.append(region(x + 13, y - 22, (-4, -2, 6, 15)))
     unit_occlusion = [region(x, y, (-28, -45, 29, 12)) for x, y in units]
-    # livingFort's vanes are centred on the authored upper feature, not the
-    # feet or the full 56x48 sprite. Add a pixel around the swept ellipse.
-    anchors_x = ((1, 3, -1), (2, 2, 0), (3, 2, 1))
-    anchors_y = ((-25, -27, -36), (-21, -25, -28), (-23, -27, -22))
-    radii = ((3, 4, 4), (3, 4, 5), (3, 4, 5))
-    fort_sweeps = []
-    for tier, (x, y) in enumerate(forts):
-        r = radii[biome][tier]
-        fort_sweeps.append(region(x + anchors_x[biome][tier],
-                                  y + anchors_y[biome][tier],
-                                  (-r-1, -(r//2)-2, r+2, r//2+3)))
+    fort_sweeps=proof.fort_mechanisms(biome,forts)
     land_sweeps = [habitat_sweep(obj, x, y) for obj, x, y in habitats]
     candidates = []
     for category, positions in (('unit', assemblies), ('fort', forts), ('habitat', habitats)):

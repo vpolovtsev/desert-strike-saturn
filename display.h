@@ -18,6 +18,11 @@ void clearText(void);
 void meter(int x, int y, int w, int value, int max, int color);
 extern const Uint16 accent[3];
 Point project(int u, int v, int z);
+/* Unbroken grade for the rim of a depression; project() includes its depth. */
+Point projectSurface(int u,int v,int z);
+int terrainDent(int u,int v);
+void terrainScarsDraw(void);
+void terrainScarsPalette(const volatile Uint16 *stone);
 int depthAt(Point p);
 void portrait(int race, int kind, int variant);
 const Uint16 *acePalette(int race);

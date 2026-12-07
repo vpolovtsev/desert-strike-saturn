@@ -12,7 +12,7 @@ static void livingLand(int site,unsigned frame) {
     for (int i=0;i<scene[1];i++,cmd+=4) {
         int id=cmd[0];
         int x=((((cmd[2]<<8)|cmd[3])+48-ox+40)&511)-40;
-        int y=((cmd[1]+55-oy+24)&255)-24;
+        int y=((cmd[1]+55-reliefHeight(((cmd[2]<<8)|cmd[3])+48,cmd[1]+55)-oy+24)&255)-24;
         if (x< -23 || x>342 || y<23 || y>201) continue;
         unsigned t=frame+i*29+site*7;
         int a=livingSin[(t>>1)&31],b=livingSin[((t>>1)+8)&31];

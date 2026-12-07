@@ -7,12 +7,12 @@ from pathlib import Path
 import math, random, struct
 import numpy as np
 from PIL import Image, ImageDraw
-from cel_codec import encode
+from cel_codec import encode_min, decode
 from groundglass_ground import BIOMES, NAMES, palette
 from habitat_art import habitat
 
 ROOT=Path(__file__).resolve().parents[1]
-QA=ROOT/'build/qa/groundglass'
+QA=ROOT/'build/qa/aftershock'
 # Bedforms, occupied landscapes, and accent minerals are selected by the dispatch.
 # 0-3 dust pavement / salt pan / quarry / floodwash; 4-7 cloister / cracked slate /
 # canal / processional steps; 8-11 tidal creek / spawning beds / peat / shell reef.
@@ -45,7 +45,39 @@ def bedform(style):
         if style==5:a+=np.floor(np.sin(3*u-v)+.5*np.cos(u+v));a-=abs(np.sin(3*v)+np.cos(u))<.09
         if style==6:a=np.where(np.mod(V,64)<19,2+np.floor(.5+np.sin(2*u+v)),a);a+=2*((np.mod(V,64)>19)&(np.mod(V,64)<22))
         if style==7:a+=np.floor(np.mod(V,64)/16)*.55;a+=np.mod(V,8)<1.1
-    return Image.fromarray(np.clip(a,1,11).astype('uint8'))
+    # Draw at the stored resolution. A mark crossing either tile edge wraps;
+    # a wind lip or a root fork should never turn into a sawed-off line.
+    native=Image.fromarray(np.clip(a,1,11).astype('uint8')).resize((128,64),Image.Resampling.NEAREST)
+    grain=np.array(native)
+    # Each pair of polylines is a cut and its light-facing lip. Work in
+    # clusters, leaving broad areas clear around the silhouette of a unit.
+    cuts=(
+        (((-6,2),(-3,0),(2,-1),(6,-1)), ((-3,1),(1,0))),       # wind lip
+        (((-4,0),(-2,-2),(2,-2),(4,0),(2,2)), ((-3,0),(-1,-1))),
+        (((-3,0),(0,-2),(4,0),(2,1),(-2,1)), ((-2,-1),(0,-2),(2,-1))),
+        (((-5,-1),(-2,0),(-1,2),(3,2)), ((-4,-2),(-2,-1))),
+        (((-4,1),(-1,-1),(3,1)), ((-3,1),(-1,0))),           # chipped inlay
+        (((-5,-2),(-3,0),(-1,0),(0,2),(5,3)), ((1,2),(3,2))),
+        (((-5,1),(0,-2),(4,0)), ((-2,0),(0,-1),(2,0))),
+        (((-5,1),(-1,-1),(4,1),(2,2)), ((0,0),(3,1))),
+        (((-5,1),(-2,-1),(2,-1),(5,-2)), ((-1,0),(2,0))),   # braided channels
+        (((-3,1),(-3,-1),(0,-2),(3,0),(2,1)), ((-1,-1),(1,-1))),
+        (((-5,2),(-2,0),(0,-2),(2,-2)), ((-2,0),(1,0),(3,1))),
+        (((-3,0),(-2,-2),(1,-3),(4,-1),(4,0)), ((-1,0),(1,-2),(2,-1))),
+    )
+    rng=random.Random(2179+style*577)
+    for patch in range(6):
+        px,py=rng.randrange(128),rng.randrange(64)
+        for chip in range(2+(patch&1)):
+            x=(px+rng.randrange(-9,10))&127; y=(py+rng.randrange(-5,6))&63
+            tone=int(grain[y,x])
+            for line,delta in zip(cuts[style],(-2,2)):
+                value=max(1,min(11,tone+delta))
+                for (ax,ay),(bx,by) in zip(line,line[1:]):
+                    n=max(abs(bx-ax),abs(by-ay))
+                    for k in range(n+1):
+                        grain[(y+ay+round((by-ay)*k/n))&63,(x+ax+round((bx-ax)*k/n))&127]=value
+    return Image.fromarray(grain)
 
 
 class Stamp:
@@ -170,19 +202,28 @@ def itinerary(site):
 
 def main():
     QA.mkdir(parents=True,exist_ok=True);bases=[bedform(i) for i in range(12)]; stamps=[object_art(i) for i in range(19)]
+    preview=Image.new('RGB',(256*3,128*4))
+    for i,b in enumerate(bases):
+        site=next(s for s,recipe in enumerate(SITES) if recipe[0]==i)
+        rgb=np.array(palette(site,2),dtype=np.uint8)[np.asarray(b)]
+        preview.paste(Image.fromarray(rgb).resize((256,128),Image.Resampling.NEAREST),((i%3)*256,(i//3)*128))
+    preview.save(QA/'groundglass-relief-tiles.png')
+    def packed(image):
+        src=pack4(image); stream=encode_min(src)
+        if decode(stream,len(src))!=src: raise ValueError('terrain cel failed round trip')
+        return stream
     tables=12*4+19+36+12;blob=bytearray(tables*4)
     def record(i,data):
         if len(blob)&1:blob.append(0)
         struct.pack_into('>I',blob,i*4,len(blob));blob.extend(data)
     for i,b in enumerate(bases):
-        grain=b.resize((128,64),Image.Resampling.NEAREST)
-        for part in range(4):record(i*4+part,encode(pack4(grain.crop((0,part*16,128,part*16+16)))))
-    for k,s in enumerate(stamps):record(48+k,encode(pack4(s)))
+        for part in range(4):record(i*4+part,packed(b.crop((0,part*16,128,part*16+16))))
+    for k,s in enumerate(stamps):record(48+k,packed(s))
     for site,(style,_) in enumerate(SITES):
         entries=itinerary(site);part=bytearray([style,len(entries)])+words(casts(site))
         for obj,x,y in entries:part.extend(struct.pack('>BBH',obj,y,x))
         record(67+site,part)
-    for k in range(12): record(103+k,encode(pack4(habitat(k,Stamp))))
+    for k in range(12): record(103+k,packed(habitat(k,Stamp)))
     (ROOT/'assets/groundglass-relief.bin').write_bytes(blob)
     print(f'{len(blob)} relief bytes, {len(SITES)} sites, 19 landmarks and 12 habitats')
 

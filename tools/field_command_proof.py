@@ -19,6 +19,7 @@ from PIL import Image, ImageDraw
 import flight_probe
 import qa_backup
 from terrain_proof import native
+from living_relief_proof import height
 
 MATCH_SIZE = 3392
 ORDER_OFFSET = 3232
@@ -65,9 +66,23 @@ def distance(a, b):
     return sum((x-y)**2 for x, y in zip(a, b))
 
 
-def project(u, v, camera):
-    cu, cv = camera
-    return 200 + u - v - (cu - (cv - 40)), 91 + ((u + v) >> 1) - ((cu + cv - 40) >> 1)
+def project(u, v, camera, site):
+    cu,cv=camera; x,y=200+u-v,91+((u+v)>>1)
+    return x-cu+cv-40,y-height(site,x,y)-((cu+cv-40)>>1)
+
+
+def habitat_project(x,y,camera,site):
+    cu,cv=camera; x+=48; y+=55
+    return ((x-cu+cv)&511)-40,((y-height(site,x,y)-((cu+cv-40)>>1)+24)&255)-24
+
+
+def fort_mechanisms(race,feet):
+    # livingFort's rotary fittings: the swept native region at each tier.
+    ax=((1,3,-1),(2,2,0),(3,2,1))[race]
+    ay=((-25,-27,-36),(-21,-25,-28),(-23,-27,-22))[race]
+    radius=((3,4,4),(3,4,5),(3,4,5))[race]
+    return [rect(x+ax[t],y+ay[t],-r-1,-(r//2)-2,r+2,r//2+3)
+            for t,((x,y),r) in enumerate(zip(feet,radius))]
 
 
 def rect(x, y, left, top, right, bottom):
@@ -96,31 +111,31 @@ def biome(run, index, symbols):
     require(0 < count <= 40, f'biome {index}: invalid allied count')
     frames = [image(run / f'biome-{index}-idle-{n}.png') for n in range(1, 5)]
     masks = {}
-    unit = project(*position(game, 0), camera)
-    fort = project(7, 88, camera)
+    site=33+index
+    unit = project(*position(game, 0), camera,site)
+    forts=fort_mechanisms(index,[project(u,88,camera,site) for u in (42,23,7)])
     masks['starting_unit'] = np.zeros((224, 320), dtype=bool)
     masks['fort_tier_2'] = np.zeros((224, 320), dtype=bool)
     mask_rect(masks['starting_unit'], rect(*unit, -25, -39, 26, 9), True)
     # Tick Twins are purchased together and their two bodies overlap. Measure
     # that purchased formation, excluding all other formations, not its twin.
     for i in range(2 if index==2 else 1,count):
-        mask_rect(masks['starting_unit'], rect(*project(*position(game, i), camera), -25, -39, 26, 9), False)
-    mask_rect(masks['fort_tier_2'], rect(*fort, -28, -44, 28, 12), True)
-    for u in (42, 23):
-        mask_rect(masks['fort_tier_2'], rect(*project(u, 88, camera), -28, -44, 28, 12), False)
+        mask_rect(masks['starting_unit'], rect(*project(*position(game, i), camera,site), -25, -39, 26, 9), False)
+    mask_rect(masks['fort_tier_2'],forts[2],True)
+    for bounds in forts[:2]:
+        mask_rect(masks['fort_tier_2'],bounds,False)
     # Use the actual habitat stamps' projected footings, not the entire screen.
     # Overlay motion here cannot be a unit pose, fort, radar or status change.
     from groundglass_relief import itinerary
     masks['environment']=np.zeros((224,320),dtype=bool)
     for obj,x,y in itinerary(33+index):
         if obj<19: continue
-        x=((x+48-camera[0]+camera[1]-40+40)&511)-40
-        y=((y+55-((camera[0]+camera[1]-40)>>1)+24)&255)-24
+        x,y=habitat_project(x,y,camera,site)
         mask_rect(masks['environment'],rect(x,y,-23,-29,24,12),True)
     for i in range(count):
-        mask_rect(masks['environment'], rect(*project(*position(game, i), camera), -28, -42, 29, 12), False)
+        mask_rect(masks['environment'], rect(*project(*position(game, i), camera,site), -28, -42, 29, 12), False)
     for u in (42, 23, 7):
-        mask_rect(masks['environment'], rect(*project(u, 88, camera), -30, -46, 30, 14), False)
+        mask_rect(masks['environment'], rect(*project(u, 88, camera,site), -30, -46, 30, 14), False)
     results = {}
     for name, mask in masks.items():
         require(mask.any(), f'biome {index}: empty {name} measurement region')
