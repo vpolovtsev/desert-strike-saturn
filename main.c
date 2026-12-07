@@ -171,7 +171,7 @@ static void fleet(void) {
 }
 static void chart(int selectNext) {
     change(CHART);
-    art(4);
+    art(ART_CHART+race);
     musicPlay(0);
     if (selectNext) {
         node = dock < PORTS ? dock : 0;
@@ -533,9 +533,10 @@ static void registry(void) {
     actions(198,skirmish?"Start / Deploy":"Start / Chart","Z / Theatre","C / Restore");
 }
 static void navigation(void) {
+    static const char *const chartTitle[3]={"SURVEY CHART","CROWN ATLAS","SONG MAP"};
     int flying=screen==FLIGHT;
     plotRoute(race,dock,node,flying?travel:-1,frame);
-    mast(campaignName[race],flying?"IN TRANSIT":"STAR CHART");
+    mast(campaignName[race],flying?"IN TRANSIT":chartTitle[race]);
     if (flying) {
         static const char *const drive[3][3]={
             {"Coils primed","Induction transit","Beacon acquired"},

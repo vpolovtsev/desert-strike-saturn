@@ -2,7 +2,7 @@
 #define DISPLAY_H
 #include <sgl.h>
 #include "battle.h"
-enum { ART_PHASE=12 };
+enum { ART_PHASE=12, ART_CHART=15 };
 /* Type-0 VDP2: PR=1 selects priority 3, CC=1..4 selects the weight.
    Direct RGB chassis keep PR=0 (priority 4). */
 enum {

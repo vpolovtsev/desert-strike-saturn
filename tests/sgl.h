@@ -13,4 +13,9 @@ extern uint16_t geometryVdp2VRAM[];
 #define SpriteVRAM ((unsigned char *)geometrySpriteVRAM)
 #define VDP2_VRAM_A0 ((unsigned char *)geometryVdp2VRAM)
 void slSetSprite(SPRITE *sprite, int depth);
+/* VDP2 window/scroll are not part of the host VDP1 collection. */
+#define win0_IN 0x03
+void slScrWindowModeNbg0(int mode);
+void slScrPosNbg0(int32_t x, int32_t y);
+void slScrWindow0(Uint16 x0, Uint16 y0, Uint16 x1, Uint16 y1);
 #endif

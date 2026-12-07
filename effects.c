@@ -1,11 +1,12 @@
 #include "chassis_art.h"
 #include "sound.h"
 
-/* Compiled as direct Saturn words; 32 bytes remain before the prop bank. */
-#define FX_BASE 0x68000
+/* Shared flight cels followed by twelve impact cels per fleet. */
+#define FX_BASE 0x76000
 #define FX_CLUTS 96
-enum { FX_FRAMES=19, FX_BYTES=FX_CLUTS+FX_FRAMES*128 };
-typedef char EffectFits[(FX_BASE+FX_BYTES<=0x68a00)?1:-1];
+enum { FX_FLIGHT_FRAMES=7, FX_FLEET_FRAMES=12,
+       FX_BYTES=FX_CLUTS+(FX_FLIGHT_FRAMES+3*FX_FLEET_FRAMES)*128 };
+typedef char EffectFits[(FX_BASE+FX_BYTES<=0x77c20)?1:-1];
 extern const Uint32 ordnanceAtlas[FX_BYTES/4];
 #define LIMIT 64
 enum { TRACER, DUAL, LANCE, RESONANCE, COIL_A, COIL_B, GLOB,
@@ -23,12 +24,11 @@ static short hp[2][MAX_UNITS], wall[2][2], base[2];
 static unsigned char previousShield[2][MAX_UNITS];
 static struct {short u,v;} previousPosition[2][MAX_UNITS];
 static int oldCount[2], oldWave, shotDelay, deathDelay;
-/* Groundglass ends at 0x76000 + 3*(32+8*896) = 0x7b460;
-   rival CLUTs start at 0x7c000. This bank survives art changes. */
+/* Tactical inlays end before the scar bank; rival CLUTs start at 0x7c000. */
 enum { SCAR_BASE=0x7b500, SCAR_CLUT=32, SCAR_IMAGE=256, SCAR_IMAGES=9,
        SCAR_END=SCAR_BASE+SCAR_CLUT+SCAR_IMAGES*SCAR_IMAGE,
        SCAR_LIMIT=40, SCAR_COLS=34, SCAR_ROWS=6 };
-typedef char ScarVramBounds[(SCAR_BASE>=0x76000+3*(32+8*896) &&
+typedef char ScarVramBounds[(SCAR_BASE>=0x77c20+7200 &&
                              SCAR_BASE%32==0 && SCAR_END==PLANET_LIGHT_BASE)?1:-1];
 typedef struct {
     short u,v;
@@ -307,7 +307,7 @@ void effectsDraw(void) {
             SPRITE sprite={0};
             sprite.CTRL=1; sprite.PMOD=0x88;
             sprite.COLR=(FX_BASE+q->race*32)/8;
-            sprite.SRCA=(FX_BASE+FX_CLUTS+frame*128)/8;
+            sprite.SRCA=(FX_BASE+FX_CLUTS+(frame+(frame>=CORE?q->race*FX_FLEET_FRAMES:0))*128)/8;
             sprite.SIZE=(2<<8)|16;
             if (q->type==TRAVEL) {
                 int half=size>>1, dx, dy;

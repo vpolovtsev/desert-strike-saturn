@@ -1,10 +1,10 @@
 # Desert Strike Saturn
 
-**The Signal Run: Black Iris** is an isometric army-builder for Sega Saturn. Three fleets trace a broken transmission across eight destinations. The second act opens beyond the original command core: hold a pair of uplinks, escort a relief convoy through a siege corridor, then take a pulse flagship apart before its next broadside.
+**The Signal Run: Black Iris** is an isometric army-builder for Sega Saturn. Each of three fleets charts eight destinations in its own campaign. The second act opens beyond the original command core: hold a pair of uplinks, escort a relief convoy through a siege corridor, then take a pulse flagship apart before its next broadside.
 
 ## Play
 
-Run `play.cmd` on Windows, or extract `build/Desert-Strike-Planetfall.zip` and open **`game.cue`** in a Saturn emulator. Keep the ISO and **seven** numbered WAVs alongside it. Opening the ISO alone omits the soundtrack.
+Run `play.cmd` on Windows, or extract `build/Desert-Strike-Triptych.zip` and open **`game.cue`** in a Saturn emulator. Keep the ISO and **seven** numbered WAVs alongside it. Opening the ISO alone omits the soundtrack.
 
 Press **Start** at the title. **Left/Right** selects a fleet, **Up/Down** switches Campaign / Free Skirmish, **X** toggles that faction's guidance, and **C** restores the last battle checkpoint. In skirmish, shoulders choose the theater; every chassis and kit is available. In campaign, **Start** opens the navigation chart.
 
@@ -33,6 +33,8 @@ The first clear grants **+2 opening requisition** in future campaign operations;
 | Meridian Union — *The Last Mile* | Survey Kites double-tap light targets. Anchor Rigs screen the long-range Horizon Array. **Patchwing** repairs the most damaged nearby ally when it fires; **Beacon Ram** builds siege power with successive volleys. |
 | Aurelian Court — *The Broken Diadem* | Halo Guards absorb the opening barrage. Vesper Harps arc into packed formations; Crown Lances charge every third volley. **Chime Warden** renews nearby shields; **Prism Fang** punishes shields and plating. |
 | Marrow Choir — *A Voice for the Deep* | Tick Twins put two bodies in one cell. Briar Eels regenerate; Blister Pods trade themselves for a blast. **Nurse Moth** restores nearby wounded brood on attack; **Rift Stag** charges every third strike. |
+
+Each fleet navigates a different map. Meridian's **Survey Chart** follows an inhabited dust shelf past a tanker yoke and a free-band dish. The Court's **Crown Atlas** winds back through fragments of an orrery to the empty throne. The Choir's **Song Map** curls around an egg nursery, a molting moon and the Mouth of Night. The selected approach brightens; a running light marks an open course. Paired bars mean locked. A check marks a cleared destination.
 
 On the chart, **Left/Right** scans eight destinations; **Up/Down** jumps across a branch. **A** plots a course. Watch the bridge crew prepare the jump, fly the corridor and descend to the battlefield. **Start** skips the current beat, not the entire trip. Revisiting the same dock starts at landing. At briefing **C** opens field instruction while guidance is on. **A** deploys; **B** returns to orbit.
 
@@ -86,7 +88,7 @@ VDP1 draws the carrier exterior, flight deck, escort and breaking Iris rings as 
 
 The battlefield floor is one isometric surface across and beyond both bases. The 36 sites draw from seven ecosystems: mesa desert, wind grassland, alpine rock, conifers, alien groves, alien prairie and glacier. Cut banks, channels and stands of terrain-specific vegetation or rock frame the fighting lane; each site has its own material map. Roads, watercourses, foundations and habitat footings scroll together in both axes. The three mechanical theaters still determine the berm, induction strip or shoal rules; snow is not a new movement penalty.
 
-Meridian rounds, Court lances and Choir spores actually travel between their recorded firing points and targets. The VDP1 turns their textured quads to the shot heading. Hits flash, throw a shockfront, shed a plume and cool to cinders; a fort breach reads larger than a unit loss. `tools/ordnance_art.py` packs nineteen indexed cels and three material palettes into **2,528 bytes**. They are installed once. The Saturn does not draw the texture art at startup or upload new frames during combat.
+Meridian rounds, Court lances and Choir spores travel from their recorded firing points to their targets. A Meridian hit throws hot fragments and cools to cinders; Court glass flashes into facets and breaks apart; Choir membranes swell, tear and scatter bright spores. Support, shockfronts and debris have different shapes, not just different colors. The **43** indexed cels and three palettes occupy **5,600 bytes**, installed once. Fort breaches read larger than unit losses; neither requires a texture upload during combat.
 
 Each carrier has its own interior, exterior, orbital sky and launch sounds. **Wayline Seven** is a Meridian survey carrier: retracting deck jaws, a numbered catapult and a bridge island above twin booms. The Court's **Corona of Hours** suspends its courier inside the Votive Gate; enamel shutters part, and the ship rises through the hollow of a crowned annulus. The Choir's **Mother-of-Echoes** opens a living brood throat. Its shell carries breathing sacs, pale ribs and three trailing fronds. The three departures use native VDP1 geometry rather than film clips.
 
@@ -100,7 +102,7 @@ VDP1 marks selected pixels for the VDP2 mixer rather than trying to read the ter
 
 The interface follows the commanded fleet, not the theater. Survey brass, Court gilt and Choir shellwork frame the same controls. Headings and button captions center on the lit pixels of each word, not its nominal character cells. Dialogue keeps a common left edge; prices and ranks line up on the right. Moving brackets mark the selected order or Base Works row.
 
-Art recipes live under `tools/`. Run `wing_art.py` then `model_studio.py` for the chassis, specialist palettes, field crop table and armory views. `field_forts.py`, `field_fittings.py`, `biome_props.py` and `landmarks.py` generate structures, uplinks, contact masks and shore scenery. These recipes write native previews and candidate banks under `build/candidates/`; promote the corresponding banks together after inspection. The cover illustration uses locally run [Z-Image-Turbo](https://huggingface.co/Tongyi-MAI/Z-Image-Turbo) (Apache-2.0 model). Normal builds use checked-in media and require no models or network.
+Art recipes live under `tools/`. `ink_wing.py` packs the hand-drawn field poses, extra Meridian bearings and VRAM crop table. `wing_art.py` then `model_studio.py` produce the modeled armory studies under `build/candidates/`; those studies are not the field sprites. `field_forts.py`, `field_fittings.py`, `biome_props.py` and `landmarks.py` produce structures, uplinks, contact masks and shore scenery. `ordnance_art.py` writes the weapon bank and its contact sheet to `build/candidates/`. The cover illustration uses locally run [Z-Image-Turbo](https://huggingface.co/Tongyi-MAI/Z-Image-Turbo) (Apache-2.0 model). Normal builds use checked-in media and require no models or network.
 
 Original interface and weapon sounds play on SCSP voices beneath seven stereo 44.1 kHz CD tracks.
 
@@ -124,7 +126,9 @@ Keep the repository in `Homebrew/Projects`, the SH-COFF compiler and SGL librari
 
 Without the local QA harness, use `build.cmd`. From an MSVC developer prompt in `build\`, run `cl /nologo /O2 /std:c11 ..\battle.c ..\tactics.c ..\campaign.c ..\tests\logbook.c ..\tests\expedition_routes.c ..\tests\match.c /Fe:match-test.exe`, then `match-test.exe`.
 
-For the 3D geometry regression, from the same `build\` prompt run `cl /nologo /O2 /std:c11 /I..\tests ..\tests\geometry.c ..\campaign.c /Fe:geometry-test.exe`, then `geometry-test.exe`. To compare against the actual Saturn draw list, export `geometry-test.exe --dump 1 0 court.bin` (fleet 0–2; scene 0 launch, 1 extraction), save a Mednafen state during that fleet's launch with **F5**, then run `python ..\tools\vdp1_proof.py path\to\game.mc0 court.bin`. `tools/terrain_proof.py` checks native-pixel motion against `terrain-survey.json` footage recorded with `-VideoCapture`.
+For the 3D geometry regression, start in the **project root**: `cl /nologo /O2 /std:c11 /Itests tests\geometry.c campaign.c /Fobuild\ /Fe:build\geometry-test.exe`, then `build\geometry-test.exe`. It reads the shipped chart fixes from `assets/route-atlas.bin`. To compare the Saturn draw list, export `build\geometry-test.exe --dump 1 0 build\court.bin` (fleet 0–2; scene 0 launch, 1 extraction), save a Mednafen state during that launch with **F5**, then run `python tools/vdp1_proof.py path\to\game.mc0 build\court.bin`.
+
+`python tools/campaign_atlas.py` bakes the three paintings and their fixes together. `python tools/atlas_proof.py prepare` writes fresh-pilot and all-clear chart tours to `build/qa/atlas`. Run both from the extracted CUE with `tools/emulator.ps1`; seed only the latter with `groundglass_tour.py seed`. `python tools/atlas_proof.py prove FRESH_RUN CLEARED_RUN MATCHING_COFF` compares each installed chart with its source, checks the selected course and reticle against its destination, and checks the return from planetfall.
 
 Run `python tools/field_proof.py RUN` on a `tools/scenarios/field-foundry.json` capture to compare visible forts, starter units and uplinks with the shipped palettes and cels. For a 40v40 mirror, record `tools/scenarios/crowd.json` with `-VideoCapture`, then run `python tools/formation_proof.py RUN`. It checks whether the submitted bodies reached the screen, not just whether their commands were queued.
 

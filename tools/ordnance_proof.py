@@ -15,8 +15,10 @@ from PIL import Image, ImageDraw
 
 WIDTH, HEIGHT = 320, 224
 VRAM_SIZE = 0x80000
-ATLAS = 0x68000
-ATLAS_END = ATLAS + 96 + 19*128
+ATLAS = 0x76000
+FLIGHT_FRAMES, FLEET_FRAMES = 7, 12
+PHYSICAL_FRAMES = FLIGHT_FRAMES + 3*FLEET_FRAMES
+ATLAS_END = ATLAS + 96 + PHYSICAL_FRAMES*128
 FRAME_NAMES = ('TRACER', 'DUAL', 'LANCE', 'RESONANCE', 'COIL_A', 'COIL_B',
                'GLOB', 'CORE', 'FRONT', 'DEBRIS_A', 'DEBRIS_B', 'SUPPORT',
                'IGNITE','FLASH','SHOCK','PLUME','SHRED','EMBERS','ASH')
@@ -58,7 +60,7 @@ def atlas(vram):
     palettes = [np.frombuffer(vram, dtype='<u2', count=16, offset=ATLAS + race * 32) & 0x7fff
                 for race in range(3)]
     sprites = []
-    for frame in range(len(FRAME_NAMES)):
+    for frame in range(PHYSICAL_FRAMES):
         words = np.frombuffer(vram, dtype='<u2', count=64, offset=ATLAS + 96 + frame*128)
         data = words.astype('>u2').view(np.uint8)
         indices = np.empty(256, dtype=np.uint8)
@@ -73,15 +75,22 @@ def decode_effects(vram, commands):
     for number, q in enumerate(commands):
         op = q[0] & 15
         source, clut = q[4] * 8, q[3] * 8
-        frame = (source - (ATLAS + 96)) // 128
+        physical = (source - (ATLAS + 96)) // 128
         race = (clut - ATLAS) // 32
-        if not (0 <= frame < len(FRAME_NAMES) and 0 <= race < 3 and source == ATLAS + 96 + frame * 128
-                and clut == ATLAS + race * 32):
+        if not (0 <= physical < PHYSICAL_FRAMES and 0 <= race < 3
+                and source == ATLAS + 96 + physical * 128 and clut == ATLAS + race * 32):
             continue
         source_w, source_h = ((q[5] >> 8) & 63) * 8, q[5] & 255
-        if source_w != 16 or source_h != 16:
+        if op not in (1, 2) or source_w != 16 or source_h != 16:
             continue
-        color = palettes[race][sprites[frame]]
+        if physical >= FLIGHT_FRAMES:
+            bank, local = divmod(physical-FLIGHT_FRAMES, FLEET_FRAMES)
+            if bank != race:
+                raise ValueError(f'effect frame bank {bank} does not match CLUT fleet {race}')
+            frame = FLIGHT_FRAMES + local
+        else:
+            frame = physical
+        color = palettes[race][sprites[physical]]
         if op == 1:
             x, y = signed(q[6]) + 160, signed(q[7]) + 112
             end_x, end_y = signed(q[10]) + 160, signed(q[11]) + 112
@@ -111,6 +120,7 @@ def decode_effects(vram, commands):
         if not mask.any():
             continue
         found.append({'command': number, 'frame': FRAME_NAMES[frame], 'race': race,
+                      'physical_frame': physical,
                       'rect': rect, 'colors': crop, 'mask': mask, 'pixels': int(mask.sum())})
     return found
 
@@ -176,6 +186,14 @@ def inspect(run, sheets):
     source=(Path(__file__).resolve().parents[1]/'assets/ordnance.bin').read_bytes()
     for state in states:
         vram, commands = read_state(state)
+        # A restore can take multiple scanouts to install field art. Registry
+        # states do not yet own this bank. Start the comparison with the first
+        # submitted field list (forts, inlays or the effect bank itself).
+        if not any((q[0]&15) in (0,1,2) and
+                   (0x6a000 <= q[4]*8 < 0x72ee0 or
+                    ATLAS+96 <= q[4]*8 < ATLAS_END or
+                    0x77c40 <= q[4]*8 < 0x79840) for q in commands):
+            continue
         installed=np.frombuffer(vram[ATLAS:ATLAS_END],dtype='<u2').astype('>u2').tobytes()
         if installed!=source: raise ValueError(f'{state}: effect bank differs from packed art')
         effects = decode_effects(vram, commands)
@@ -190,13 +208,15 @@ def inspect(run, sheets):
             x0,y0,x1,y1=e['rect']
             hits=int(((pixels[y0:y1,x0:x1]==e['colors']) & e['mask']).sum())
             if hits>=6 and hits>=.35*e['pixels']:
-                seen.append((e['frame'],e['race']))
+                seen.append((e['frame'],e['race'],e['physical_frame']))
         observations.append({'state': str(state), 'commands_submitted': len(commands),
             'configured_ceiling': 1900, 'effect_commands_live_visible': len(effects),
             'effect_nontransparent_pixels': sum(e['pixels'] for e in effects),
             'submitted_frame_classes': sorted({e['frame'] for e in effects}),
-            'scanout_frame_classes': sorted({name for name,_ in seen}),
-            'scanout_palette_slots': sorted({r for _,r in seen}),
+            'submitted_physical_frames': sorted({e['physical_frame'] for e in effects}),
+            'scanout_frame_classes': sorted({name for name,_,_ in seen}),
+            'scanout_palette_slots': sorted({r for _,r,_ in seen}),
+            'scanout_physical_frames':sorted({k for _,_,k in seen}),
             'movie_frame': index, 'pixel_matches': matched, 'expected_pixels': expected,
             'matched_fraction': round(matched / expected, 6), 'movie_image': frame})
     if not observations:

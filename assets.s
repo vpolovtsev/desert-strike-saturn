@@ -32,10 +32,6 @@ _fieldFittings:
 _fieldSheets:
     .incbin "build/field-bank.lz"
     .align 2
-    .global _sectorPlate
-_sectorPlate:
-    .incbin "assets/sector.rle"
-    .align 2
     .global _meridianTurns
 _meridianTurns:
     .incbin "assets/union-turns.bin"

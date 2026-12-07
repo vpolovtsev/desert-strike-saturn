@@ -1,32 +1,21 @@
 #include "display.h"
 #include "sector.h"
+#include "terrain_store.h"
 
-extern const unsigned char sectorPlate[];
 static void hullArtInit(void);
-
-void sectorBackdrop(void) {
-    hullArtInit();
-
-    const unsigned char *p = sectorPlate + 512;
-    /* assets.s aligns the packed big-endian RGB555 table for direct SH-2 reads. */
-    const Uint16 *colors = (const Uint16 *)sectorPlate;
-    for (int y = 0; y < 224; y++) {
-        volatile Uint16 *v = (volatile Uint16 *)VDP2_VRAM_A0 + y*512;
-        for (int x = 0; x < 320;) {
-            int tag = *p++, n = (tag & 127) + 1;
-            x += n;
-            if (tag & 128) {
-                Uint16 c = colors[*p++];
-                do { *v++ = c; } while (--n);
-            } else do { *v++ = colors[*p++]; } while (--n);
-        }
+/* Decode once per fleet switch; all chart geometry uses the same atlas fixes. */
+static Point fix[PORTS+1];
+static int radius[PORTS+1], fixRace=-1;
+static void chartFixes(int race) {
+    if (race==fixRace) return;
+    const unsigned char *p=campaignAtlas(race);
+    for (int i=0;i<=PORTS;i++,p+=4) {
+        fix[i].u=(p[0]<<8)|p[1];
+        fix[i].v=p[2];
+        radius[i]=p[3];
     }
+    fixRace=race;
 }
-
-/* Chart coordinates follow tools/sector_art.py; anchorage is the last fix. */
-static const Point fix[] = {{64,84},{159,63},{264,73},{109,126},{218,124},
-                            {44,126},{203,74},{286,121},{20,114}};
-static const int radius[] = {19,21,26,14,16,12,12,12,4};
 static const int sine[32] = {0,50,98,142,181,213,237,251,256,251,237,213,181,142,98,50,
                              0,-50,-98,-142,-181,-213,-237,-251,-256,-251,-237,-213,-181,-142,-98,-50};
 /* Angles use eight fractional bits per table step. */
@@ -388,20 +377,36 @@ void fleetShip(int race,unsigned frame) {
     drawShip(race,160,berth[race][0]+shipSin((frame&255)*32)/160,berth[race][1],
              28*256+(int)(frame&511)*16,32+shipSin((frame&255)*32)/5,frame);
 }
-static void linkPorts(int a,int b,int open,unsigned frame) {
-    Point p=fix[a],q=fix[b]; int color=open?RGB(12,23,24):RGB(6,9,12);
+/* Reject a whole short segment if it intersects any painted clearance disc. */
+static int chartBlocked(int x,int y,int u,int v) {
+    int dx=u-x,dy=v-y,len=dx*dx+dy*dy;
+    for (int i=0;i<=PORTS;i++) {
+        int r=radius[i]+1, ex=fix[i].u-x,ey=fix[i].v-y;
+        if ((ex < -r && ex-dx < -r) || (ex > r && ex-dx > r) ||
+            (ey < -r && ey-dy < -r) || (ey > r && ey-dy > r)) continue;
+        int dot=ex*dx+ey*dy;
+        if (len && dot>0 && dot<len) {
+            int cross=ex*dy-ey*dx;
+            if (cross*cross<=r*r*len) return 1;
+        } else {
+            if (dot>0) { ex-=dx; ey-=dy; }
+            if (ex*ex+ey*ey<=r*r) return 1;
+        }
+    }
+    return 0;
+}
+static void linkPorts(int a,int b,int ink,unsigned packet) {
+    Point p=fix[a],q=fix[b];
     for (int t=0;t<32;t+=2) {
         int x=p.u+(q.u-p.u)*t/32,y=p.v+(q.v-p.v)*t/32;
         int u=p.u+(q.u-p.u)*(t+1)/32,v=p.v+(q.v-p.v)*(t+1)/32;
-        int blocked=0;
-        for (int i=0;i<PORTS+1;i++) {
-            int dx=x-fix[i].u,dy=y-fix[i].v;
-            int ex=u-fix[i].u,ey=v-fix[i].v;
-            if (dx*dx+dy*dy<radius[i]*radius[i] ||
-                ex*ex+ey*ey<radius[i]*radius[i]) { blocked=1; break; }
+        if (!chartBlocked(x,y,u,v)) {
+            /* Only the selected course carries a running packet. Keep the
+               other open roads readable, without eight competing beacons. */
+            int c=ink;
+            if (packet && (((packet>>2)-t)&31)<5) c=RGB(31,28,20);
+            stroke(x,y,u,v,c,390);
         }
-        if (!blocked) stroke(x,y,u,v,
-               open && ((frame/4)&30)==(unsigned)t ? RGB(28,31,26) : color,390);
     }
 }
 static void chartShip(int race,int x,int y,int scale,int yaw,unsigned frame) {
@@ -412,61 +417,58 @@ static void chartShip(int race,int x,int y,int scale,int yaw,unsigned frame) {
     if (y<32+top) y=32+top; else if (y>149-foot) y=149-foot;
     drawShip(race,x,y,scale,yaw,36,frame);
 }
-/* Reject whole short segments at the painted discs and caption bands. The
-   far hemisphere also disappears behind the selected planet's disc. */
-static void astrolabeLine(int target,int far,int x,int y,int u,int v,int color) {
+/* Reject whole short segments at the painted discs and caption bands. */
+static void astrolabeLine(int x,int y,int u,int v,int color) {
     if (x<1 || x>318 || u<1 || u>318 || y<32 || y>149 || v<32 || v>149) return;
-    int dx=u-x,dy=v-y,len=dx*dx+dy*dy;
-    for (int i=0;i<=PORTS;i++) {
-        if (i==target && !far) continue;
-        int r=radius[i]+1, ex=fix[i].u-x,ey=fix[i].v-y;
-        if ((ex < -r && ex-dx < -r) || (ex > r && ex-dx > r) ||
-            (ey < -r && ey-dy < -r) || (ey > r && ey-dy > r)) continue;
-        int dot=ex*dx+ey*dy;
-        if (len && dot>0 && dot<len) {
-            int cross=ex*dy-ey*dx;
-            if (cross*cross<=r*r*len) return;
-        } else {
-            if (dot>0) { ex-=dx; ey-=dy; }
-            if (ex*ex+ey*ey<=r*r) return;
-        }
-    }
-    stroke(x,y,u,v,color,370);
+    if (!chartBlocked(x,y,u,v)) stroke(x,y,u,v,color,370);
 }
 static void astrolabe(int race,int target,unsigned frame) {
     Point p=fix[target];
-    int r=radius[target]+7, phase=(int)(frame&255)*32;
+    int r=radius[target]+5, phase=(int)(frame&255)*32;
     int open=portOpen(race,target);
-    int ink=open?RGB(31,23,11):RGB(20,18,20);
-    /* Two gimbals precess independently. The moving index lamp marks the
-       near half-turn; the painted limb occults it on the back half. */
-    int precess=shipSin((frame&255)*32)/6;
-    for (int ring=0;ring<2;ring++) {
-        int tilt=ring?100+race*14-precess:-88+race*10+precess;
-        int roll=ring?55+precess:-50-precess;
-        int a=ring?-phase:phase, ca=shipSin(a+2048),sa=shipSin(a);
-        int x=p.u+(r*ca>>8), y=p.v+(r*(sa*tilt+ca*roll)>>16);
-        for (int i=1;i<=12;i++) {
-            int b=(ring?-phase:phase)+i*8192/12;
-            int cb=shipSin(b+2048),sb=shipSin(b);
-            int u=p.u+(r*cb>>8),v=p.v+(r*(sb*tilt+cb*roll)>>16);
-            int far=sa+sb<0;
-            int col=far?RGB(12,12,15):ink;
-            if (!ring && i<3 && open) col=RGB(31,29,19);
-            astrolabeLine(target,far,x,y,u,v,col);
-            if (!ring && i==1) {
-                astrolabeLine(target,sa<0,x-2,y,x+2,y,open?RGB(31,30,22):ink);
-                astrolabeLine(target,sa<0,x,y-2,x,y+2,open?RGB(31,30,22):ink);
+    int ink=open?accent[race]:RGB(20,18,20);
+    int light=open?RGB(31,30,22):RGB(22,22,23);
+    if (race==0) {
+        /* Independent corner jaws and one moving vernier, like the head of
+           the tender's optical survey bench. Leave the workpiece exposed. */
+        int h=(r*3)>>2;
+        for (int sx=-1;sx<=1;sx+=2) for (int sy=-1;sy<=1;sy+=2) {
+            int x=p.u+sx*h,y=p.v+sy*h;
+            astrolabeLine(x-sx*5,y,x,y,ink);
+            astrolabeLine(x,y,x,y-sy*5,ink);
+        }
+        int x=p.u+(shipSin(phase)*h>>8);
+        astrolabeLine(x,p.v-r,x,p.v-r+2,light);
+    } else if (race==1) {
+        /* Separate gold leaf points, not a diamond through the reliquary. */
+        int d=r+1+(shipSin(phase)>>7);
+        for (int i=0;i<4;i++) {
+            static const signed char normals[4][2]={{1,0},{0,-1},{-1,0},{0,1}};
+            int nx=normals[i][0],ny=normals[i][1];
+            int x=p.u+nx*d,y=p.v+ny*d;
+            astrolabeLine(x-nx*4-ny*5,y-ny*4+nx*5,x,y,ink);
+            astrolabeLine(x,y,x-nx*4+ny*5,y-ny*4-nx*5,light);
+        }
+    } else {
+        /* Two successive sonar arrivals on either side of the specimen.
+           The young, bright wave emerges inside its fading predecessor. */
+        for (int echo=0;echo<2;echo++) {
+            int age=((int)frame+echo*24)%48;
+            int reach=r-2+age/8, spread=4+age/6;
+            for (int side=-1;side<=1;side+=2) {
+                int x=p.u+side*reach;
+                astrolabeLine(x-side*3,p.v-spread,x,p.v-spread/2,age<24?light:ink);
+                astrolabeLine(x,p.v-spread/2,x,p.v+spread/2,age<24?light:ink);
+                astrolabeLine(x,p.v+spread/2,x-side*3,p.v+spread,age<24?light:ink);
             }
-            x=u; y=v; sa=sb;
         }
     }
     /* Locked ports have paired bars rather than the open port's single
        radial pointers, so the state survives a monochrome display. */
     for (int side=-1;side<=1;side+=2) {
         int x=p.u+side*(r+2);
-        astrolabeLine(target,1,x,p.v-3,x,p.v+3,ink);
-        if (!open) astrolabeLine(target,1,x+side*3,p.v-3,x+side*3,p.v+3,ink);
+        astrolabeLine(x,p.v-3,x,p.v+3,ink);
+        if (!open) astrolabeLine(x+side*3,p.v-3,x+side*3,p.v+3,ink);
     }
 }
 static void launchPlume(const View *v,int race,int length,unsigned tick);
@@ -497,10 +499,15 @@ static void corridorShip(int race,int dock,int target,int travel,unsigned frame)
 }
 void plotRoute(int race,int dock,int target,int travel,unsigned frame) {
     static const unsigned char prev[PORTS]={ANCHORAGE,0,1,0,1,2,5,5};
+    chartFixes(race);
+    hullArtInit();
     if (travel>=0) { corridorShip(race,dock,target,travel,frame); return; }
     for(int i=0;i<PORTS;i++) {
         Point p=fix[i]; int r=radius[i]+2;
-        linkPorts(prev[i],i,portOpen(race,i),frame);
+        int open=portOpen(race,i), selected=i==target;
+        int ink=selected?(open?accent[race]:RGB(16,16,18)):
+                         (open?RGB(12,23,24):RGB(6,9,12));
+        linkPorts(prev[i],i,ink,selected && open ? frame+1 : 0);
         if (logbook.cleared[race]&(1<<i)) {
             stroke(p.u-3,p.v+r,p.u,p.v+r+2,RGB(11,31,22),370);
             stroke(p.u,p.v+r+2,p.u+5,p.v+r-3,RGB(11,31,22),370);

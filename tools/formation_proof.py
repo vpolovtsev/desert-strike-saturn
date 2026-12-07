@@ -115,7 +115,11 @@ def verify_installed(vram,site=35):
         if memory[address:address + len(data)] != data:
             raise ValueError(f'{label} installation differs at {address:#x}')
         counts[label] += len(data)
-    check(0x76000, ground, 'scenery')
+    ordnance = (assets / 'ordnance.bin').read_bytes()
+    if len(ordnance) != 96 + (7 + 3*12)*128:
+        raise ValueError('wrong ordnance atlas size')
+    check(0x76000, ordnance, 'scenery')
+    check(0x77c20, ground[7200:14400], 'scenery')
     check(0x69a20, (assets / 'specialist-cluts.bin').read_bytes(), 'specialist')
     check(0x5c400, (assets / 'landmarks.bin').read_bytes(), 'scenery')
     props = (assets / 'biome-props.bin').read_bytes()

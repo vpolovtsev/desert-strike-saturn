@@ -7,7 +7,6 @@ enum { BRIDGE_FRAMES=150, LANDING_FRAMES=150, REVEAL_FRAMES=32 };
 void transitBridge(int race, unsigned tick);
 void transitLanding(int race, int u, int v, unsigned tick);
 void transitReveal(int race, unsigned tick);
-void sectorBackdrop(void);
 void plotRoute(int race, int dock, int target, int travel, unsigned frame);
 void fleetShip(int race, unsigned frame);
 void cinematic(int race, int scene, unsigned tick);

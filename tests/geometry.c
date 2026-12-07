@@ -12,10 +12,30 @@
 #define GEOMETRY_MAX_POLYGONS 1900
 uint16_t geometrySpriteVRAM[0x80000/2];
 uint16_t geometryVdp2VRAM[0x40000/2];
-/* These are asset input, not simulated drawing. Geometry does not inspect their
-   pixels. The source ranges remain resident in scratch VRAM after init. */
+/* Load only the three coordinate records; Saturn uses the resident atlas. */
 const Uint16 yardMaterials[3072/2+416] = {0};
-const unsigned char sectorPlate[514] = {0};
+static unsigned char atlasFixes[3][36];
+static int loadAtlasFixes(void) {
+    unsigned char directory[12];
+    FILE *file=fopen("assets/route-atlas.bin","rb");
+    if (!file) { perror("assets/route-atlas.bin"); return 0; }
+    if (fread(directory,1,sizeof(directory),file)!=sizeof(directory)) {
+        fprintf(stderr,"truncated atlas directory\n"); fclose(file); return 0;
+    }
+    for (int race=0;race<3;race++) {
+        const unsigned char *p=directory+race*4;
+        unsigned long offset=((unsigned long)p[0]<<24)|((unsigned long)p[1]<<16)|
+                             ((unsigned long)p[2]<<8)|p[3];
+        if (offset<12 || offset>0x7fffffffUL || fseek(file,(long)offset,SEEK_SET) ||
+            fread(atlasFixes[race],1,36,file)!=36) {
+            fprintf(stderr,"invalid or truncated atlas record %d\n",race);
+            fclose(file); return 0;
+        }
+    }
+    fclose(file);
+    return 1;
+}
+const unsigned char *campaignAtlas(int race) { return atlasFixes[race]; }
 const Uint16 accent[3] = {RGB(30,18,7),RGB(13,26,30),RGB(16,27,10)};
 
 #define COLLECT_LIMIT 8192
@@ -29,6 +49,19 @@ void slSetSprite(SPRITE *sprite,int depth) {
     commandCount++;
 }
 #include "../sector.c"
+
+/* This suite executes chart/cinematic VDP1 paths only. Fail if they ever
+   scroll or clip the player's HUD or try to project an uninitialized field. */
+static void unexpectedFieldCall(void) {
+    fputs("chart/cinema modified the HUD or accessed battlefield geometry\n",stderr);
+    abort();
+}
+void slScrWindowModeNbg0(int mode) { (void)mode; unexpectedFieldCall(); }
+void slScrPosNbg0(int32_t x,int32_t y) { (void)x; (void)y; unexpectedFieldCall(); }
+void slScrWindow0(Uint16 x,Uint16 y,Uint16 u,Uint16 v) {
+    (void)x; (void)y; (void)u; (void)v; unexpectedFieldCall();
+}
+Point project(int u,int v,int z) { (void)u; (void)v; (void)z; abort(); }
 
 static void fail(const char *what,int race,int frame,int detail) {
     failures++;
@@ -161,11 +194,33 @@ static int dump(int race,int scene,const char *path) {
 }
 
 int main(int argc,char **argv) {
+    if (!loadAtlasFixes()) return 2;
     if (argc==5 && !strcmp(argv[1],"--dump")) return dump(atoi(argv[2]),atoi(argv[3]),argv[4]);
     if (argc!=1) return 2;
     for (int reverse=0;reverse<2;reverse++)
         for (int sub=0;sub<2;sub++)
             for (int side=0;side<2;side++) clipCase(reverse,sub,side);
+    for (int race=0;race<3;race++) {
+        chartFixes(race);
+        static const unsigned char origin[PORTS]={ANCHORAGE,0,1,0,1,2,5,5};
+        /* Both endpoints lie outside the disc, but the segment crosses it. */
+        int span=radius[0]+2;
+        if (!chartBlocked(fix[0].u-span,fix[0].v,fix[0].u+span,fix[0].v))
+            fail("crossing disc",race,0,0);
+        for (int port=0;port<PORTS;port++) {
+            reset(); linkPorts(origin[port],port,1,0);
+            if (!commandCount) fail("invisible route",race,port,0);
+            for (int i=0;i<commandCount && i<COLLECT_LIMIT;i++) {
+                SPRITE *q=&commands[i].q;
+                /* A route pip cannot cover the artwork of a third port. */
+                for (int j=0;j<PORTS;j++) {
+                    const unsigned char *f=atlasFixes[race]+4*j;
+                    int dx=q->XA+160-((f[0]<<8)|f[1]), dy=q->YA+112-f[2];
+                    if (dx*dx+dy*dy<=f[3]*f[3]) fail("route over port face",race,port,j);
+                }
+            }
+        }
+    }
     for (int race=0;race<3;race++) {
         Bounds exterior=bounds(),registry=bounds(),chart=bounds();
         int travelPeak=0;

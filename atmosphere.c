@@ -96,10 +96,12 @@ void atmosphere(int artId,unsigned frame,int camera,int activeField) {
             stroke(214+x,83+y,216+x,83+y,si<0?RGB(24,13,7):RGB(31,22,13));
         }
         sprite(COMET,drift(t,1,74),39+t/18,30,10,0,0,1,511);
-    } else if (artId==4 || artId==5) {
+    } else if (artId==5) {
+        /* The orbital flyby has traffic; navigation charts do not fly
+           unrelated scenery across the painted destination fixes. */
         stars(t);
-        sprite(SATELLITE,drift(t,1,97),35+triangle(t>>1)/10,artId==4?26:40,artId==4?12:20,1,triangle(t>>1)/16,0,511);
-        if (artId==5) sprite(COMET,drift(t,0,301),53,26,9,0,-1,1,511);
+        sprite(SATELLITE,drift(t,1,97),35+triangle(t>>1)/10,40,20,1,triangle(t>>1)/16,0,511);
+        sprite(COMET,drift(t,0,301),53,26,9,0,-1,1,511);
     } else {
         /* Harbor traffic sits well behind the hero, intentionally slower than
            the rotating hull. Each berth has its own scale and local motion. */

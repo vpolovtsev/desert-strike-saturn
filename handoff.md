@@ -1,6 +1,6 @@
 # Desert Strike Saturn — The Signal Run: Black Iris
 
-Extract **`build/Desert-Strike-Planetfall.zip`** and launch **`game.cue`** with its ISO and seven WAVs alongside it, or use `play.cmd`. Start → choose a fleet. **Y** at the registry or chart opens the nine Prism Front expeditions. Start at the registry opens the campaign chart; Up/Down selects free skirmish and Z replays the carrier launch.
+Extract **`build/Desert-Strike-Triptych.zip`** and launch **`game.cue`** with its ISO and seven WAVs alongside it, or use `play.cmd`. Start → choose a fleet. **Y** at the registry or chart opens the nine Prism Front expeditions. Start at the registry opens that fleet's campaign map; Up/Down selects free skirmish and Z replays the carrier launch.
 
 ## Playable state
 
@@ -9,6 +9,15 @@ Extract **`build/Desert-Strike-Planetfall.zip`** and launch **`game.cue`** with 
 - The north Mesa berm protects against ranged damage, the Vault midline accelerates volleys, and Fen shoals slow heavy frames. An uncontested neutral transponder banks two requisition. The fallback skirmish drain ends late stalemates.
 - Launch and extraction are real-time VDP1 sequences over four VDP2 orbital skies. Original oscillator score *Event Horizon* is CD track 08.
 - Battle v4 is **3,392 bytes**: v3's complete 3,232-byte prefix plus 40 pairs of order coordinates. V2 and v3 purchases each receive a disjoint 2×2 bay; an in-progress encounter translates intact rather than pulling units apart to their new homes. Pilot v3 and its two generations are independent. Prototype v1 battles remain incompatible.
+
+## Triptych pressing
+
+- Three original 320×224 campaign paintings with 24 different mission illustrations. The Meridian survey bench follows the inhabited planetary limb, the Court orrery winds back through the broken diadem, and the Choir's listening map curls around a living nursery. Each instrument has its own reticle; the selected course lights up. The same nine coordinate records drive painting, clearance, check marks, targeting and the docked carrier. Operation IDs, prerequisites, rewards, controls and saved campaigns are unchanged.
+- The GPT-6.2 Astra art pass covered the 36 visual files under `assets/`, including stored masters. `build/qa/atlas/art-review.json` maps each to a decision and review image. `384-field-poses.png` includes the extra Meridian bearings; the 15 chassis have no identical indexed pose across different chassis. `60-studio-views.png` contains 60 distinct studies. Kit liveries and ownership/objective marks intentionally preserve their silhouettes. The cover, approved crew, carrier designs and musical score were not replaced.
+- The Court now sheds glass splinters; Choir impacts rupture into luminous ova. Each fleet has 12 distinct impact, debris and support cels in addition to seven weapon-specific flight cels across the roster. All 43 have different opacity masks. VDP1 uses `[0x76000,0x775e0)` for these cels and their three CLUTs, `[0x77c20,0x79840)` for the tactical inlays. VDP2 builds the main ground directly from low RAM; the field cut no longer uploads 14,400 unused texture bytes.
+- `dev.cmd test`, the native route/flight geometry check and `dev.cmd build` passed. `__bend=0x060BAD14`, **21,228 bytes** below `WORK_AREA`; 25 packed sizes, 22 disjoint VDP1 ranges, seven audio tracks. The atlas and existing ground occupy 246,792 bytes of low work RAM, 7,160 short of GFS workspace. The identical payload starts at ISO sector 381. Nine ZIP members; SHA-256 `e45e46a7e77dff35f480f03a48f4d52a4c5bab219dba183bc8838b1eb0f6ce36`.
+- `build/qa/atlas/atlas-proof.json`: on the extracted gold CUE, all **24** fresh selections and **nine** all-clear revisits showed the correct full 71,680-texel NBG1 plate. VDP1 lock bars, cleared marks and five to nine highlighted approach segments agreed with the selected destination. Each fleet plotted its first operation, landed, and returned to its own intact chart. `campaign-gallery.png` is the native scanout; `planetfall-round-trips.png` shows the three actual dispatches.
+- Three mirror fights on the same pressing showed fleet-exclusive effects on scanout: four distinct Meridian impact/debris/support cels, six Court and six Choir, in addition to the visible traveling rounds. `build/qa/atlas/ordnance-proof.json` ties each observation to a movie frame; `ordnance-contact.webp` shows the battlefield. All 393,216 field-plane texels and 27 checked scar colors matched (`field-banks.json`). No physical Saturn or CRT sign-off.
 
 ## Planetfall pressing
 

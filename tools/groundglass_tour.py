@@ -25,7 +25,7 @@ import qa_backup
 from terrain_proof import native, rgb555
 
 ROOT = Path(__file__).resolve().parents[1]
-BASE, GROUP, SIZE = 0x76000, 7200, 21600
+BASE, GROUP, SIZE = 0x77c20, 7200, 21600
 VERSION = 0x53470003
 
 
@@ -144,7 +144,8 @@ def inspect_capture(run, label, site, expected, relief, symbols, expedition=Fals
     require(np.array_equal(native_plane,authored),
             f'{label}: scanned backdrop differs from the authored 512x256 scene')
     words = np.frombuffer(vram, dtype='<u2').astype('>u2').tobytes()
-    require(words[BASE:BASE+SIZE] == expected, f'{label}: installed ground bytes differ from site {site}')
+    require(words[BASE:BASE+GROUP] == expected[GROUP:2*GROUP],
+            f'{label}: installed tactical material differs from site {site}')
     # VDP1 no longer supplies a full lane. Ground is proven by the native
     # plane and by actual RGB555 colors present in the captured field below.
     frame = cv2.imread(str(shot))
@@ -171,7 +172,7 @@ def inspect_capture(run, label, site, expected, relief, symbols, expedition=Fals
     best=(int(match.sum()),int(np.unique(colors[match]).size),dx,dy)
     require(best[0]>colors.size*0.50 and best[1]>=5,
             f'{label}: little world-registered ground in the scanout: {best}')
-    return {'site': site, 'name': groundglass_ground.NAMES[site], 'installed_bytes': SIZE,
+    return {'site': site, 'name': groundglass_ground.NAMES[site], 'installed_bytes': GROUP,
             'verified_backdrop_texels':512*256,
             'visible_ground_colors': best[1], 'visible_ground_pixels': best[0],
             'scanout_camera_delta': best[2:], 'state': str(state), 'capture': str(shot)}, frame

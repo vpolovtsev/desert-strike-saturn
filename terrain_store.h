@@ -4,5 +4,8 @@
 /* Call before starting music. Returns nonzero only after the full disc file
    is resident; repeated calls return the first result without disc access. */
 int terrainStoreInit(void);
+/* Returns the resident race record (36 coordinate bytes followed by its LZ
+   plate payload), or null for an invalid race or terrain load failure. */
+const unsigned char *campaignAtlas(int race);
 
 #endif

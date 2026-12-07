@@ -3,6 +3,7 @@
 #include "phase_field.h"
 #include "campaign.h"
 #include "tactics.h"
+#include "terrain_store.h"
 #define BASE_ART 0x6a000
 #define ROAD_ART 0x76000
 #define FORT_BYTES (32+3*56*48/2)
@@ -22,7 +23,7 @@ typedef char FieldVramBounds[(CONTACT_ART+CONTACT_BYTES<=CREST_CLUT &&
 #define PROP_B 0x7ee00
 #define RIVAL_CLUT_BASE 0x7c000
 #define RIVAL_CLUT_END (RIVAL_CLUT_BASE+3*KINDS*2*32)
-typedef char MapVramBounds[(ROAD_ART+3*(32+8*896)<=RIVAL_CLUT_BASE &&
+typedef char MapVramBounds[(0x77c20+(32+8*896)<=0x7b500 &&
                             RIVAL_CLUT_BASE%32==0 &&
                             RIVAL_CLUT_END<=PROP_B &&
                             PLANET_LIGHT_END<=RIVAL_CLUT_BASE)?1:-1];
@@ -97,7 +98,6 @@ static void orbitPlate(int race) {
         if (hot==20) star[-1]=star[1]=star[-512]=star[512]=RGB(6,5,8);
     }
 }
-extern void sectorBackdrop(void);
 const Uint16 accent[] = {RGB(30, 18, 7), RGB(13, 26, 30), RGB(16, 27, 10)};
 int camera, cameraV=WIDTH/2;
 static int scrollX(void) { return camera-(cameraV-WIDTH/2); }
@@ -241,12 +241,12 @@ static void installArt(int id,int land,int wasPhase) {
     fieldGlass(land);
     if (land) {
         if (fieldSite!=residentSite) { groundInstall(fieldSite); residentSite=fieldSite; }
-        terrainScarsPalette((const volatile Uint16 *)(SpriteVRAM+GG_BASE+2*GG_GROUP_BYTES));
+        terrainScarsPalette((const volatile Uint16 *)(groundglassGround+fieldSite*GG_RECORD_BYTES+2*64));
         reliefTransfer(); visibleSite=fieldSite;
         return;
     }
-    if (id == 4) {
-        sectorBackdrop();
+    if (id>=ART_CHART && id<ART_CHART+3) {
+        unpackPlate(campaignAtlas(id-ART_CHART)+36);
         return;
     }
     if (id==10 || id==11) { orbitPlate(id-10); return; }
@@ -687,7 +687,7 @@ static void structures(int s,unsigned frame) {
 /* Consecutive world columns are adjacent strips of one painted material.
    Each strip is independently addressable; every column shares its vertices
    with its neighbour, including the two outside the playable base endpoints. */
-static void mapPanel(Point a,Point b,Point c,Point d,int material,int phase,int row,int rows,int depth) {
+static void mapPanel(Point a,Point b,Point c,Point d,int phase,int row,int rows,int depth) {
     if ((a.u<0 && b.u<0 && c.u<0 && d.u<0) ||
         (a.u>=320 && b.u>=320 && c.u>=320 && d.u>=320) ||
         (a.v<0 && b.v<0 && c.v<0 && d.v<0) ||
@@ -695,7 +695,7 @@ static void mapPanel(Point a,Point b,Point c,Point d,int material,int phase,int 
     SPRITE sprite = {0};
     sprite.CTRL = 2;
     sprite.PMOD = 0xc8;   /* opaque RGB lookup, no end codes */
-    groundPanel(&sprite,material,phase,row,rows);
+    groundPanel(&sprite,phase,row,rows);
     sprite.XA = a.u - 160;
     sprite.YA = a.v - 112;
     sprite.XB = b.u - 160;
@@ -715,7 +715,7 @@ static void terrainPocket(int loc) {
     for (int i=0;i<5;i++) {
         int u=204+i*40, v=lo+9+((fieldSite+i*13)%29),w=14+(i&1)*8,d=8+(i&2)*2;
         mapPanel(project(u,v,0),project(u+w,v,0),project(u+w,v+d,0),project(u,v+d,0),
-                 1,fieldSite+i,(i*6)%36,15,487);
+                 fieldSite+i,(i*6)%36,15,487);
         tile(u,lo,7,1,0,mark[loc],484); tile(u+22,hi,7,1,0,mark[loc],484);
     }
 }
