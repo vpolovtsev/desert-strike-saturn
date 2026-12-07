@@ -4,7 +4,7 @@
 
 ## Play
 
-Run `play.cmd` on Windows, or extract `build/Desert-Strike-Looking-Glass.zip` and open **`game.cue`** in a Saturn emulator. Keep the ISO and **seven** numbered WAVs alongside it. Opening the ISO alone omits the soundtrack.
+Run `play.cmd` on Windows, or extract `build/Desert-Strike-Foundations.zip` and open **`game.cue`** in a Saturn emulator. Keep the ISO and **seven** numbered WAVs alongside it. Opening the ISO alone omits the soundtrack.
 
 Press **Start** at the title. **Left/Right** selects a fleet, **Up/Down** switches Campaign / Free Skirmish, **X** toggles that faction's guidance, and **C** restores the last battle checkpoint. In skirmish, shoulders choose the theater; every chassis and kit is available. In campaign, **Start** opens the navigation chart.
 
@@ -96,7 +96,7 @@ Meridian flight control, Court navigators and Choir brood-keepers work paired st
 
 Copper Mesa has wind-cut benches and exposed shale; the Gilded Vault has chipped pavers on graded terraces; Suture Fen has low peat flats and raised banks. Units, contact shadows, cursor, roads and foundations follow the same elevation. Impacts dig out dusty bowls, split masonry or tear open the wet ground. Repeated hits deepen a nearby crater; heavy shots and structural collapse leave larger wounds. Up to 40 sites remain across waves and camera pans. Scars are visual: slopes don't block shots or change range, and loading a checkpoint starts with unscarred terrain.
 
-Sentries, batteries and command cores have two working poses and a separate wreck. Meridian emplacements carry rotating optics and paired coil rails; Court defenses suspend lenses inside open gilt arches; Choir batteries grow twin chimneys under a ribbed hive. A disabled defense stays on the field as broken hardware or shell. The midfield uplink changes its lens and corner lights from amber to friendly teal or hostile red. Ground shadows darken the actual terrain without covering team marks.
+Sentries, batteries and command cores have two working poses and a separate wreck. Meridian emplacements carry rotating optics and paired coil rails; Court defenses suspend lenses inside open gilt arches; Choir batteries grow twin chimneys under a ribbed hive. Their foundations cast a tight contact shadow and a softer silhouette to the right. Wrecks lose the shadow of the missing superstructure. Both armies share one light direction, even though their buildings face each other. The midfield uplink changes its lens and corner lights from amber to friendly teal or hostile red.
 
 VDP1 marks selected pixels for the VDP2 mixer rather than trying to read the terrain back into the sprite engine. Contact shadows, ground light, landing wash and the deployment grid mix with the actual pixel beneath them. Chassis, team marks and live battle telemetry stay opaque. See Sega's [sprite data layout](https://www.infochunk.com/saturn/segahtml_en/hard/vdp2/hon/p09_10.htm) and [normal color calculation](https://www.infochunk.com/saturn/segahtml_en/hard/vdp2/hon/p12_11.htm).
 
@@ -135,6 +135,8 @@ For the 3D geometry regression, start in the **project root**: `cl /nologo /O2 /
 For the menu raster check, record `tools/scenarios/menu-glass.json` with `tools/emulator.ps1 -VideoCapture` and run `python tools/menu_glass_proof.py RUN --coff MATCHING_COFF`. It checks mixed pixels, centered captions, the outgoing tile page and both directions of the combat/Command cut. For the paused firefight check, record `tools/scenarios/menu-salvo.json` with `-SeedSave` pointing to a live combat checkpoint (the Court mirror acting fixture works). Run `python tools/menu_hold_proof.py RUN MATCHING_COFF` to check simulation time, active shots, registered sprite colors and the native paused image.
 
 Run `python tools/field_proof.py RUN` on a `tools/scenarios/field-foundry.json` capture to compare visible forts, starter units and uplinks with the shipped palettes and cels. For a 40v40 mirror, record `tools/scenarios/crowd.json` with `-VideoCapture`, then run `python tools/formation_proof.py RUN`. It checks whether the submitted bodies reached the screen, not just whether their commands were queued.
+
+`python tools/foundation_shadows.py` bakes the four-strength optical masks from the original fort and landmark meshes. Record `tools/scenarios/foundation-shadows.json` with `tools/emulator.ps1`, then run `python tools/foundation_proof.py RUN --output REPORT.json` to check the bodies and their blended shadows at both bases and midfield. An optional `--ruins RUN` reads stationary `ruins-home` and `ruins-enemy` state/PNG pairs from a damaged battlefield.
 
 For Planetfall, record each `python tools/planetfall_tour.py FLEET` scenario with `-VideoCapture`, using `game.coff` from that build beside `game.cue`. Store the three summaries as `flight-0-run.json` through `flight-2-run.json` in one directory. `python tools/planetfall_journey_proof.py DIRECTORY` checks actual scene order, destination preparation, continuous foreground at touchdown and nonblank scanout. `tools/planetfall_optics.py` compares the VDP1 framebuffer and VDP2 terrain with native screenshots, including intermediate colors that neither layer could produce alone.
 

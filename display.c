@@ -28,6 +28,12 @@ typedef char MapVramBounds[(0x77c20+(32+8*896)<=0x7b500 &&
                             RIVAL_CLUT_END<=PROP_B &&
                             PLANET_LIGHT_END<=RIVAL_CLUT_BASE)?1:-1];
 #define PROP_BYTES 1376
+/* The unused slot between the last terrain inlay and the first impact basin. */
+#define FOUNDATION_CLUT 0x79840
+#define FOUNDATION_TEX (FOUNDATION_CLUT+32)
+#include "foundation_shadows.inc"
+typedef char FoundationFits[(0x77c20+7200==FOUNDATION_CLUT &&
+                             FOUNDATION_TEX+sizeof(foundationWords)<=0x7b500)?1:-1];
 extern const unsigned char fieldSheets[];
 extern const Uint32 meridianTurns[];
 extern const unsigned char fieldForts[], fieldFittings[];
@@ -480,6 +486,13 @@ static void fieldFurniture(void) {
     resident = 1;
     prismInstall();
     lightAtlas();
+    /* Index zero stays transparent. Small changes in opacity reveal the
+       ground texture through the cast without a mesh or temporal dithering. */
+    static const Uint16 shade[16]={0,0x5a81,PLANET_GLASS_SHADOW,0x5281,0x6281};
+    volatile Uint16 *shadow=(volatile Uint16 *)(SpriteVRAM+FOUNDATION_CLUT);
+    for (int i=0;i<16;i++) *shadow++=shade[i];
+    for (unsigned i=0;i<sizeof(foundationWords)/sizeof(*foundationWords);i++)
+        *shadow++=foundationWords[i];
     const unsigned char *sheet=installSheets(fieldSheets,PROP_A,3,PROP_BYTES);
     sheet=installSheets(sheet,PROP_B,3,PROP_BYTES);
     installSheets(sheet,LANDMARK_BASE,3,LANDMARK_BYTES);
@@ -544,7 +557,13 @@ void paintUnits(void) {
 /* Sort world footprints, not view-relative quotients. Panning must never
    change the order of two stationary actors which overlap on screen. */
 int depthAt(Point p) {
-    return 416 - ((p.u + p.v) >> (game.mission==-2 ? 2 : 1));
+    int sum=p.u+p.v;
+    if (game.mission==-2) return 416-(sum>>2);
+    /* SGL rejects sprites nearer than half the 160-unit screen distance.
+       The old far HQ was at 76: its shadow survived but the building did
+       not. Fit the complete 600x176 field, including the -8 weapon offset,
+       between that near plane and the ground marks at 458. */
+    return 440-((7*sum)>>4);
 }
 static int intersects(Point p,int left,int top,int right,int bottom) {
     return p.u+right>=0 && p.u+left<320 && p.v+bottom>=0 && p.v+top<224;
@@ -574,6 +593,23 @@ void groundLight(Point p,int race,int radius) {
     s.YA=p.v-112-radius/2; s.YC=p.v-112+radius/2;
     /* Under physical VDP1 geometry, including wounds and tactical paint. */
     slSetSprite(&s,490*65536);
+}
+
+/* One fixed cast per visible building. Share its relief/dent-corrected
+   anchor with the body, but cull independently: a tall tower off the left
+   edge can still cast onto the viewport. Farther than paint, wreckage and
+   units; never punch a palette-coded hole through an opaque foreground cel. */
+static void foundationShadow(Point foot,int index) {
+    int x=foot.u+foundationCel[index].x, y=foot.v+foundationCel[index].y;
+    int w=foundationCel[index].w, h=foundationCel[index].h;
+    if (x>=320 || y>=224 || x+2*w<=0 || y+2*h<=0) return;
+    SPRITE s={0};
+    s.CTRL=1; s.PMOD=0x88;
+    s.COLR=FOUNDATION_CLUT/8;
+    s.SRCA=FOUNDATION_TEX/8+(foundationCel[index].word>>2);
+    s.SIZE=((w>>3)<<8)|h;
+    s.XA=x-160; s.YA=y-112; s.XC=s.XA+2*w-1; s.YC=s.YA+2*h-1;
+    slSetSprite(&s,488*65536);
 }
 /* Ground-only blend layer: all actor sprites sort in front of depth 464. */
 static void contact(Point screen,int shape) {
@@ -673,14 +709,14 @@ static void structures(int s,unsigned frame) {
     for (int t = 0; t < 3; t++) {
         Point p = building(s, t);
         Point pos = project(p.u, p.v, 0);
+        Defense *d = t < 2 ? &game.fort[s][t] : 0;
+        int dead = d ? d->hp <= 0 : game.base[s] <= 0;
+        foundationShadow(pos,((race*3+t)*2+s)*2+dead);
         if (!intersects(pos,-28,-44,28,12))
             continue;
-        Defense *d = t < 2 ? &game.fort[s][t] : 0;
         int w = t == 2 ? 22 : 12, depth = depthAt(p), x = p.u - w / 2, y = p.v - w / 2;
-        int dead = d ? d->hp <= 0 : game.base[s] <= 0;
         int pose = dead ? 2 : d && d->flash ? 1 : (((frame + 11*t + 23*s) >> 5) & 1);
         int addr = BASE_ART+(race*3+t)*FORT_BYTES;
-        contact(pos,2);
         SPRITE sprite = {0};
         sprite.CTRL = s ? 0x10 : 0;
         sprite.PMOD = 0x88;
@@ -757,6 +793,7 @@ static void basinProp(int u, int side, int loc) {
 /* Set pieces occupy a turnout off the navigable ground. */
 static void installation(int u,int loc,unsigned frame) {
     Point pos={u,-12},p=project(u,pos.v,0);
+    foundationShadow(p,36+loc);
     if (!intersects(p,-28,-56,27,7)) return;
     int addr=LANDMARK_BASE+loc*LANDMARK_BYTES;
     int pose=((frame+(unsigned)u)>>4)&1;
@@ -783,6 +820,7 @@ static void irisGrid(int u) {
 }
 static void relay(unsigned frame) {
     Point p = relaySite(game.locale), screen=project(p.u,p.v,0);
+    foundationShadow(screen,39+game.locale);
     if (!intersects(screen,-34,-26,34,18)) return;
     int u=p.u, v=p.v, depth=depthAt(p);
     int ink=game.relayOwner==0 ? RGB(5,31,24) : game.relayOwner==1 ? RGB(31,10,8) : RGB(31,23,10);
@@ -801,6 +839,30 @@ static void relay(unsigned frame) {
     sprite.XA=screen.u-160-16;
     sprite.YA=screen.v-112-26;
     slSetSprite(&sprite,depth*65536);
+}
+/* Prism Front's little installations use actual upright faces, not cels.
+   Drop the same vertices onto the sampled terrain along the atlas light ray
+   (15/16 right, 11/32 down). A slot in the dock remains a slot in its cast. */
+enum { POST, RECEIVER, PIER, LINTEL, ALTAR_L, ALTAR_R, ROOT_L, ROOT_R };
+static void fixtureFace(int u,int v,int model,Uint16 ink,int depth) {
+    static const signed char edge[][8]={
+        {-1,0,1,0,1,10,-1,10}, {-9,9,9,9,9,23,-9,23},
+        {0,0,5,0,5,28,0,28}, {-15,25,15,25,15,30,-15,30},
+        {-10,0,-2,0,-5,23,-7,28}, {2,0,10,0,7,28,5,23},
+        {-14,0,-5,0,-2,18,-10,10}, {5,0,14,0,10,10,2,18}
+    };
+    Point body[4],cast[4];
+    for (int i=0;i<4;i++) {
+        int x=u+edge[model][2*i], h=edge[model][2*i+1];
+        body[i]=project(x,v,h);
+        if (!h) cast[i]=body[i];
+        else {
+            /* Iso dx=du-dv, dy=(du+dv)/2: du=13h/16, dv=-h/8. */
+            cast[i]=project(x+((13*h+8)>>4),v-((h+4)>>3),0);
+        }
+    }
+    quad(cast[0],cast[1],cast[2],cast[3],PLANET_GLASS_SHADOW,488);
+    quad(body[0],body[1],body[2],body[3],ink,depth);
 }
 /* Expedition markers live in world space and are rejected before submitting
    any primitives. The site is the simulation's actual interaction point. */
@@ -821,30 +883,26 @@ static void tacObjective(unsigned frame) {
         tile(u-16,v+14,32,2,1,ink,478);
         tile(u-16,v-16,2,32,1,ink,478);
         tile(u+14,v-16,2,32,1,ink,478);
-        quad(project(u-9,v,9),project(u+9,v,9),
-             project(u+9,v,23),project(u-9,v,23),RGB(6,10,12),depth-2);
+        fixtureFace(u-6,v,POST,RGB(9,13,14),depth-2);
+        fixtureFace(u+6,v,POST,RGB(9,13,14),depth-2);
+        fixtureFace(u,v,RECEIVER,RGB(6,10,12),depth-3);
         quad(project(u-7,v,15),project(u+7,v,15),
              project(u+7,v,18),project(u-7,v,18),ink,depth-4);
     } else if (game.race[0]==0 && tac.chapter==1) {
         /* Cargo dock. */
         tile(u-20,v-15,40,3,1,ink,478);
         tile(u-20,v+12,40,3,1,ink,478);
-        quad(project(u-15,v,2),project(u-10,v,2),
-             project(u-10,v,28),project(u-15,v,28),ink,depth-2);
-        quad(project(u+10,v,2),project(u+15,v,2),
-             project(u+15,v,28),project(u+10,v,28),ink,depth-2);
-        quad(project(u-15,v,25),project(u+15,v,25),
-             project(u+15,v,30),project(u-15,v,30),RGB(31,27,15),depth-3);
+        fixtureFace(u-15,v,PIER,ink,depth-2);
+        fixtureFace(u+10,v,PIER,ink,depth-2);
+        fixtureFace(u,v,LINTEL,RGB(31,27,15),depth-3);
     } else if (game.race[0]==1) {
         /* Choir ground and altar: open perimeter and a split crystal. */
         tile(u-18,v-18,36,2,1,ink,478);
         tile(u-18,v+16,36,2,1,ink,478);
         tile(u-18,v-16,2,32,1,ink,478);
         tile(u+16,v-16,2,32,1,ink,478);
-        quad(project(u-10,v,3),project(u-2,v,3),
-             project(u-5,v,23),project(u-7,v,28),ink,depth-2);
-        quad(project(u+2,v,3),project(u+10,v,3),
-             project(u+7,v,28),project(u+5,v,23),ink,depth-2);
+        fixtureFace(u,v,ALTAR_L,ink,depth-2);
+        fixtureFace(u,v,ALTAR_R,ink,depth-2);
         if (tac.chapter==1) {
             Uint16 light=(game.tick%240)<120?RGB(31,31,24):RGB(5,8,10);
             quad(project(u-4,v,19),project(u+4,v,19),
@@ -854,10 +912,8 @@ static void tacObjective(unsigned frame) {
         /* Nest / hunting ground / buried root: a low forked organic form. */
         tile(u-16,v-12,32,2,1,ink,478);
         tile(u-16,v+10,32,2,1,ink,478);
-        quad(project(u-14,v,2),project(u-5,v,2),
-             project(u-2,v,18),project(u-10,v,10),ink,depth-2);
-        quad(project(u+5,v,2),project(u+14,v,2),
-             project(u+10,v,10),project(u+2,v,18),ink,depth-2);
+        fixtureFace(u,v,ROOT_L,ink,depth-2);
+        fixtureFace(u,v,ROOT_R,ink,depth-2);
     } else {
         /* Ordered emitter target is the marked enemy, not a building. */
         tile(u-12,v-12,24,2,1,RGB(31,14,7),478);

@@ -1,6 +1,6 @@
 # Desert Strike Saturn — The Signal Run: Black Iris
 
-Extract **`build/Desert-Strike-Looking-Glass.zip`** and launch **`game.cue`** with its ISO and seven WAVs alongside it, or use `play.cmd`. Start → choose a fleet. **Y** at the registry or chart opens the nine Prism Front expeditions. Start at the registry opens that fleet's campaign map; Up/Down selects free skirmish and Z replays the carrier launch.
+Extract **`build/Desert-Strike-Foundations.zip`** and launch **`game.cue`** with its ISO and seven WAVs alongside it, or use `play.cmd`. Start → choose a fleet. **Y** at the registry or chart opens the nine Prism Front expeditions. Start at the registry opens that fleet's campaign map; Up/Down selects free skirmish and Z replays the carrier launch.
 
 ## Playable state
 
@@ -9,6 +9,15 @@ Extract **`build/Desert-Strike-Looking-Glass.zip`** and launch **`game.cue`** wi
 - The north Mesa berm protects against ranged damage, the Vault midline accelerates volleys, and Fen shoals slow heavy frames. An uncontested neutral transponder banks two requisition. The fallback skirmish drain ends late stalemates.
 - Launch and extraction are real-time VDP1 sequences over four VDP2 orbital skies. Original oscillator score *Event Horizon* is CD track 08.
 - Battle v4 is **3,392 bytes**: v3's complete 3,232-byte prefix plus 40 pairs of order coordinates. V2 and v3 purchases each receive a disjoint 2×2 bay; an in-progress encounter translates intact rather than pulling units apart to their new homes. Pilot v3 and its two generations are independent. Prototype v1 battles remain incompatible.
+
+## Foundations pressing
+
+- Sentries, batteries, cores, shore installations and uplinks now have their own penumbra and contact footprint. The 42 resident cels use 7,080 bytes of texture and one 32-byte VDP1 CLUT in the former gap `[0x79840,0x7B408)`. The enemy is mirrored before casting; ruin silhouettes come from the actual wreck meshes. One scaled sprite per visible building, replacing the old vehicle-sized patch for forts. No per-frame mesh projection for these cels and no change to unit shadow commands or saves.
+- Expedition receiver posts, cargo gantries, altar crystals and roots cast their actual upright faces back onto the terrain. The receiver now stands on two supports. Objective markings, terrain wounds, units and the HUD retain foreground priority.
+- A far headquarters was previously sorted at 76 and clipped, leaving its shadow on bare ground. The regular field's sort keys now fit the 600×176 play area, weapon offsets included, without changing the camera or the Prism Front projection.
+- `dev.cmd test` and `dev.cmd build` passed; `__bend=0x060BD0C4`, **12,092 bytes** to `WORK_AREA`. 25 packed sizes, 23 VDP1 ranges, seven audio tracks. All nine extracted ZIP members matched the build; SHA-256 `88f8115243df56d8d8ceae0da342b510eb93907ef18b9894a17164696ba93299`.
+- Extracted-disc evidence under `build/qa/foundations/`: `foundation-proof.json` registered 27 body/shadow pairs across home, midfield and enemy views; 5,247 visible ground pixels matched one of the four mixer weights. All six headquarters views matched the actual core art. A separate restored battlefield showed three collapsed defenses and 315 registered wreck-shadow pixels. `far-core-receipt.json` records the pre-fix omission and all three restored enemy cores; `foundation-study.png` and `before-after.png` are native captures at integer zoom.
+- `objective-proof.json` and `tactical-foundations.png`: the repair mast, gantry, altar and buried root all cast onto the terrain in actual expeditions (58, 85, 47 and 24 exposed blended pixels respectively). These are emulator measurements; no physical Saturn timing or CRT result.
 
 ## Looking Glass pressing
 
