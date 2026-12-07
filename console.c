@@ -556,9 +556,9 @@ void radar(void) {
             if (v->hp<=0) continue;
             int u=v->position.u, lane=v->position.v;
             if (u<0) u=0; else if (u>length) u=length;
-            if (lane<0) lane=0; else if (lane>WIDTH) lane=WIDTH;
-            /* Exact floor scales over u=0..1080/600 and lane=0..80. */
-            int x=(u*(expedition?3884:6991))>>16, y=(lane*22119)>>16;
+            int width=expedition?WIDTH:FIELD_WIDTH;
+            if (lane<0) lane=0; else if (lane>width) lane=width;
+            int x=(u*(expedition?3884:6991))>>16, y=(lane*(expedition?22119:10054))>>16;
             Uint32 bits=3u<<y;
             mask[s][x]|=bits; mask[s][x+1]|=bits;
         }
@@ -611,16 +611,16 @@ void cockpitFocus(int x, int y, int w, int h) {
 }
 
 void commandKeys(int engaged) {
-    static const char *const labels[2][4] = {{"A BUY", "B TYPE", "X WORKS", "START GO"},
-                                             {"L / R PAN", "Y PAUSE", "ALLY", "FOE"}};
+    static const char *const labels[3][4] = {{"A BUY", "B TYPE", "X WORKS", "START GO"},
+        {"L / R PAN", "Y PAUSE", "ALLY", "FOE"},{"A POST","B AUTO","C UNIT","X FLIGHT"}};
     /* Entering deployment, starting a wave and settling one all clear NBG0.
        These fittings and their text never change within a field phase. */
     if (fieldKeysDrawn) return;
     fieldKeysDrawn = 1;
-    int state = engaged != 0;
+    int state=engaged;
     for (int i = 0; i < 4; i++) {
         int x = 8 + i * 76;
-        if (!state || i < 2) cockpitKey(x, 206, 74, 16, labels[state][i]);
+        if (state!=1 || i<2) cockpitKey(x,206,74,16,labels[state][i]);
         else {
             install((Panel){x, 206, 74, 16, i});
             uiCaption(x + 16, 208, 54, 12, UI_VALUE, labels[state][i]);

@@ -101,7 +101,7 @@ def restored_match(seed, state, symbols, expect_match):
         if name not in ("DSSTRIKE_A","DSSTRIKE_B"): continue
         version, serial, stored = struct.unpack_from(">III",data)
         payload = data[12:]
-        require(len(payload) == {0x44530002:3208,0x44530003:3232}.get(version), "invalid donor Match size")
+        require(len(payload) == {0x44530002:3208,0x44530003:3232,0x44530004:3392}.get(version), "invalid donor Match size")
         if stored == checksum(version,serial,payload): records.append((serial,version,payload))
     require(bool(records) == expect_match, f"{seed}: wrong presence of a battle journal")
     if not records: return None

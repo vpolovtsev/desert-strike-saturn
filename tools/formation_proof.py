@@ -17,6 +17,7 @@ import numpy as np
 import groundglass_ground
 from sortie_proof import field_bank
 from terrain_proof import native, rgb555
+from flight_probe import load_symbols, ram_words, region
 
 
 WIDTH, HEIGHT = 320, 224
@@ -36,16 +37,29 @@ def read_commands(path):
     if len(vram) != VRAM_SIZE:
         raise ValueError('truncated VDP1 VRAM in state')
     commands = []
-    for q in struct.iter_unpack('<16H', vram):
+    address, stack, visited = 0, [], set()
+    while True:
+        if address in visited or address < 0 or address + 32 > VRAM_SIZE:
+            raise ValueError(f'invalid or cyclic VDP1 command link at {address:#x}')
+        visited.add(address)
+        q = struct.unpack_from('<16H', vram, address)
         if q[0] & 0x8000:
             break
-        src=q[4]*8
-        if ((q[0]&15)==0 and q[2]==0x88 and
-                (0x40000<=src<0x5c400 or 0x61c00<=src<0x67600 or
-                 0x7c3c0<=src<0x7ee00)):
-            commands.append(q)
-    else:
-        raise ValueError('VDP1 command table has no END')
+        jump = (q[0] >> 12) & 7
+        if jump < 4:
+            commands.append((address, q))
+        action = jump & 3
+        if action == 0:
+            address += 32
+        elif action == 1:
+            address = q[1] * 8
+        elif action == 2:
+            stack.append(address + 32)
+            address = q[1] * 8
+        elif stack:
+            address = stack.pop()
+        else:
+            raise ValueError('VDP1 return without a call')
     return vram, commands
 
 
@@ -111,40 +125,127 @@ def verify_installed(vram,site=35):
             'poses': len(active_records(pair)) * 16, 'exact_bytes': counts}
 
 
+def is_body(q):
+    src = q[4] * 8
+    return (q[0] & 15) in (0, 2) and q[2] == 0x88 and (
+        0x40000 <= src < 0x5c400 or 0x61c00 <= src < 0x67600 or
+        0x7c3c0 <= src < 0x7ee00)
+
+
+def texture(vram, q):
+    width, height = ((q[5] >> 8) & 63) * 8, q[5] & 255
+    source = q[4] * 8
+    size = width * height // 2
+    if not width or not height or source + size > VRAM_SIZE:
+        raise ValueError('invalid VDP1 texture')
+    if (q[2] & 0x38) != 8 or not q[2] & 0x80:
+        raise ValueError(f'unsupported VDP1 texture mode {q[2]:#x}')
+    words = np.frombuffer(vram, dtype='<u2', count=size // 2, offset=source)
+    data = words.astype('>u2').view(np.uint8)
+    indices = np.empty(size * 2, dtype=np.uint8)
+    indices[0::2], indices[1::2] = data >> 4, data & 15
+    indices = indices.reshape(height, width)
+    if q[0] & 0x10:
+        indices = indices[:, ::-1]
+    if q[0] & 0x20:
+        indices = indices[::-1, :]
+    return indices
+
+
 def compose(vram, commands):
+    """Predict normal chassis pixels, removing only later primitive coverage."""
     colors = np.zeros((HEIGHT, WIDTH), dtype=np.uint16)
     owners = np.full((HEIGHT, WIDTH), -1, dtype=np.int32)
-    on_screen = 0
-    for unit, q in enumerate(commands):
-        width, height = ((q[5] >> 8) & 63) * 8, q[5] & 255
-        source, clut = q[4] * 8, q[3] * 8
-        size = width * height // 2
-        if not width or not height or source + size > VRAM_SIZE or clut + 32 > VRAM_SIZE:
-            raise ValueError(f'invalid texture or CLUT for chassis command {unit}')
-        # State VRAM stores each Saturn word in little-endian byte order.
-        palette = np.frombuffer(vram, dtype='<u2', count=16, offset=clut) & 32767
-        words = np.frombuffer(vram, dtype='<u2', count=size // 2, offset=source)
-        data = words.astype('>u2').view(np.uint8)
-        indices = np.empty(size * 2, dtype=np.uint8)
-        indices[0::2], indices[1::2] = data >> 4, data & 15
-        indices = indices.reshape(height, width)
-        if q[0] & 0x10:
-            indices = indices[:, ::-1]
-        if q[0] & 0x20:
-            indices = indices[::-1, :]
-        x, y = signed(q[6]) + 160, signed(q[7]) + 112
-        x0, y0 = max(0, x), max(0, y)
-        x1, y1 = min(WIDTH, x + width), min(HEIGHT, y + height)
-        if x0 >= x1 or y0 >= y1:
+    normal, halves, crests = [], [], [0, 0]
+    on_screen, visible_halves = 0, set()
+    local = (0, 0)
+    clip = (0, 0, WIDTH - 1, HEIGHT - 1)
+    for number, (address, q) in enumerate(commands):
+        op = q[0] & 15
+        if op == 10:
+            local = signed(q[6]), signed(q[7])
             continue
-        on_screen += 1
-        crop = indices[y0-y:y1-y, x0-x:x1-x]
-        opaque = crop != 0
-        color_view = colors[y0:y1, x0:x1]
-        owner_view = owners[y0:y1, x0:x1]
-        color_view[opaque] = palette[crop[opaque]]
-        owner_view[opaque] = unit
-    return colors, owners, on_screen
+        if op == 9:
+            clip = (0, 0, min(WIDTH - 1, q[10]), min(HEIGHT - 1, q[11]))
+            continue
+        if op == 8:
+            continue
+        if op not in (0, 1, 2, 4, 5, 6):
+            raise ValueError(f'unsupported VDP1 primitive {op} at {address:#x}')
+        if q[2] & 0x600:
+            raise ValueError(f'user clipping not supported at {address:#x}')
+        body = is_body(q)
+        if body and op == 0:
+            normal.append(number)
+        if body and op == 2:
+            halves.append(number)
+        if op == 0 and q[4] * 8 in (0x75ec0, 0x75f00):
+            crests[(q[4] * 8 - 0x75ec0) // 0x40] += 1
+        points = np.array([(signed(q[i]) + local[0], signed(q[i+1]) + local[1])
+                           for i in (6, 8, 10, 12)], dtype=np.int32)
+        if body and op == 2:
+            if (points[:, 0].max() >= clip[0] and points[:, 0].min() <= clip[2] and
+                    points[:, 1].max() >= clip[1] and points[:, 1].min() <= clip[3]):
+                visible_halves.add(number)
+        x, y = points[0]
+        if op == 0:
+            indices = texture(vram, q)
+            height, width = indices.shape
+            x0, y0 = max(clip[0], x), max(clip[1], y)
+            x1, y1 = min(clip[2] + 1, x + width), min(clip[3] + 1, y + height)
+            if x0 >= x1 or y0 >= y1:
+                continue
+            crop = indices[y0-y:y1-y, x0-x:x1-x]
+            opaque = np.ones(crop.shape, dtype=bool) if q[2] & 0x40 else crop != 0
+            owner_view = owners[y0:y1, x0:x1]
+            owner_view[opaque] = -1
+            if body:
+                on_screen += 1
+                clut = q[3] * 8
+                if clut + 32 > VRAM_SIZE:
+                    raise ValueError('chassis CLUT outside VDP1 VRAM')
+                palette = np.frombuffer(vram, dtype='<u2', count=16, offset=clut) & 32767
+                colors[y0:y1, x0:x1][opaque] = palette[crop[opaque]]
+                owner_view[opaque] = number
+            continue
+        # Rasterize the actual polygon or the opaque warped texture, rather
+        # than masking a bounding rectangle. One pixel dilation covers VDP1
+        # edge rounding differences without throwing away whole overlaps.
+        covering = np.zeros((HEIGHT, WIDTH), dtype=np.uint8)
+        if op in (1, 2):
+            indices = texture(vram, q)
+            h, w = indices.shape
+            if op == 1:
+                points = np.array([points[0], (points[2, 0], points[0, 1]),
+                                   points[2], (points[0, 0], points[2, 1])], np.int32)
+            src = np.float32([[0, 0], [w-1, 0], [w-1, h-1], [0, h-1]])
+            transform = cv2.getPerspectiveTransform(src, points.astype(np.float32))
+            opacity = np.ones_like(indices) if q[2] & 0x40 else (indices != 0).astype(np.uint8)
+            covering = cv2.warpPerspective(opacity, transform, (WIDTH, HEIGHT),
+                                           flags=cv2.INTER_NEAREST)
+        elif op == 4:
+            cv2.fillPoly(covering, [points], 1)
+        else:
+            cv2.polylines(covering, [points if op == 5 else points[:2]],
+                          op == 5, 1, 1)
+        covering = cv2.dilate(covering, np.ones((3, 3), np.uint8))
+        covering[:clip[1], :] = covering[clip[3]+1:, :] = 0
+        covering[:, :clip[0]] = covering[:, clip[2]+1:] = 0
+        owners[covering != 0] = -1
+    if len(halves) % 2:
+        raise ValueError('unpaired idle body half')
+    for a, b in zip(halves[::2], halves[1::2]):
+        upper, lower = commands[a][1], commands[b][1]
+        width = ((upper[5] >> 8) & 63) * 8
+        if (b != a + 1 or upper[3] != lower[3] or
+                upper[0] & 0x30 != lower[0] & 0x30 or
+                upper[5] >> 8 != lower[5] >> 8 or
+                lower[4] * 8 != upper[4] * 8 + width * (upper[5] & 255) // 2 or
+                upper[10:14] != (lower[8], lower[9], lower[6], lower[7])):
+            raise ValueError(f'invalid idle body pair at commands {a}, {b}')
+    idle_on_screen = sum(a in visible_halves or b in visible_halves
+                         for a, b in zip(halves[::2], halves[1::2]))
+    return colors, owners, normal, halves, crests, on_screen, idle_on_screen
 
 
 def best_frame(path, snapshot, colors, owners):
@@ -190,14 +291,32 @@ def snapshot_frame(run):
     raise ValueError('engagement snapshot not found in lossless recording')
 
 
+def formation_state(run):
+    # The map must come from the same release as the captured CUE.
+    metadata = json.loads((run / 'report.json').read_text(encoding='utf-8-sig'))
+    cue = Path(metadata['cue'])
+    symbols = load_symbols(cue)
+    state = run / '02-dense-engagement.mc0'
+    game = region(ram_words(state), symbols['game'], 3232)
+    deployed = list(struct.unpack_from('>2i', game, 96))
+    if any(n < 0 or n > 40 for n in deployed):
+        raise ValueError(f'invalid deployed counts {deployed}; check release map')
+    live = [sum(struct.unpack_from('>h', game, 264 + 36 * (side * 40 + i) + 20)[0] > 0
+                for i in range(deployed[side])) for side in range(2)]
+    return {'deployed': deployed, 'live': live,
+            'killed': [deployed[i] - live[i] for i in range(2)],
+            'link_map': str(cue.with_suffix('.map'))}
+
+
 def main(run):
     snapshot=snapshot_frame(run)
     vram, commands = read_commands(run / '02-dense-engagement.mc0')
-    colors, owners, on_screen = compose(vram, commands)
+    colors, owners, normal, halves, crests, on_screen, idle_on_screen = compose(vram, commands)
+    state = formation_state(run)
     (matched, frame_number, frame, matches), mask, expected, window = best_frame(
         run / 'display.mov', snapshot, colors, owners)
     units = []
-    for unit in range(len(commands)):
+    for unit in normal:
         visible = mask & (owners == unit)
         samples = int(visible.sum())
         if samples >= 8:
@@ -208,8 +327,13 @@ def main(run):
     report = {
         'snapshot_frame': snapshot, 'search_frames_inclusive': list(window),
         'installed': verify_installed(vram),
-        'best_frame': frame_number, 'chassis_commands': len(commands),
-        'on_screen_chassis_commands': on_screen,
+        'best_frame': frame_number, 'game_state': state,
+        'crest_commands_by_side': crests,
+        'normal_body_commands': len(normal), 'idle_half_commands': len(halves),
+        'idle_bodies': len(halves) // 2,
+        'submitted_bodies': len(normal) + len(halves) // 2,
+        'on_screen_bodies': on_screen + idle_on_screen,
+        'offscreen_submitted_bodies': len(normal) + len(halves) // 2 - on_screen - idle_on_screen,
         'field_rows': [FIELD_TOP, FIELD_BOTTOM],
         'expected_visible_color_pixels': expected, 'matched': matched,
         'coverage': coverage, 'units_with_at_least_8_visible_pixels': len(units),
@@ -226,8 +350,11 @@ def main(run):
     text = json.dumps(report, indent=2)
     (run / 'formation-raster.json').write_text(text + '\n')
     print(json.dumps({k:v for k,v in report.items() if k!='units'},indent=2))
-    if len(commands) != 80 or coverage < 0.94:
-        raise SystemExit('formation command count or raster coverage failed')
+    if (state['deployed'] != [40, 40] or state['live'] != [40, 40] or
+            crests != state['live'] or len(normal) + len(halves) // 2 != sum(crests) or
+            on_screen + idle_on_screen != sum(crests) or
+            expected < 5000 or len(units) < 55 or coverage < 0.94):
+        raise SystemExit('dense body, crest, compared area, or raster coverage failed')
 
 
 if __name__ == '__main__':

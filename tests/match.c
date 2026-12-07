@@ -99,6 +99,7 @@ static void skirmish(int a, int b, int *score) {
     score[damage[0] == damage[1] ? 2 : damage[0] > damage[1] ? 1 : 0]++;
 }
 static void setupAndTerrain(void) {
+    game.mission = -2;
     Point p = {200, 31};
     assert(terrainAt(0, p) && terrainAt(1, p));
     p.v = 32; assert(!terrainAt(0, p) && terrainAt(1, p));
@@ -181,7 +182,7 @@ static void terrainCombat(void) {
         operation(0, 0, 0, -1, 3, 7);
         game.count[0] = game.count[1] = 1;
         Vehicle *a = &game.field[0][0], *b = &game.field[1][0];
-        a->kind = 2; a->variant = 0; a->position.u = 280; a->position.v = zone ? 20 : 40;
+        a->kind = 2; a->variant = 0; a->position.u = 280; a->position.v = zone ? 20 : 80;
         a->cooldown = 0; a->hp = 20;
         b->kind = 0; b->variant = 0; b->position.u = 300; b->position.v = a->position.v;
         b->cooldown = 100; b->hp = 20;
@@ -194,7 +195,7 @@ static void terrainCombat(void) {
         operation(0, 1, 0, -1, 3, 7);
         game.count[0] = 1; game.count[1] = 0;
         Vehicle *v = &game.field[0][0];
-        v->position.u = 300; v->position.v = zone ? 40 : 10;
+        v->position.u = 300; v->position.v = zone ? 88 : 10;
         v->cooldown = 10; v->hp = 20;
         game.fighting = 1; battle();
         cooldown[zone] = v->cooldown;
@@ -204,7 +205,7 @@ static void terrainCombat(void) {
         operation(0, 2, 0, -1, 3, 7);
         game.count[0] = 1; game.count[1] = 0;
         Vehicle *v = &game.field[0][0];
-        v->kind = 1; v->position.u = 300; v->position.v = zone ? 60 : 40;
+        v->kind = 1; v->position.u = 300; v->position.v = zone ? 120 : 80;
         v->cooldown = 10; v->hp = 20; game.tick = 1;
         game.fighting = 1; battle();
         movement[zone] = v->position.u;
@@ -228,10 +229,10 @@ static void denseRoster(void) {
 }
 static void relay(void) {
     for (int locale = 0; locale < 3; locale++) {
-        Point p = relaySite(locale);
-        assert(p.u == 300 && p.v == 16 + 24 * locale);
         for (int owner = 0; owner < 2; owner++) {
             newMatch(0, locale);
+            Point p=relaySite(locale);
+            assert(terrainAt(locale,p));
             assert(game.relayOwner == -1 && game.relayCharge == 0);
             game.count[0] = game.count[1] = 1;
             for (int s = 0; s < 2; s++) {
@@ -300,7 +301,7 @@ static void denseFullSkirmish(void) {
         operation(race, race, race, -1, KINDS, 31);
         for (int s = 0; s < 2; s++) {
             game.credits[s] = 1000;
-            for (int n = 0; n < CAPACITY; n++)
+            for (int n=0;n<COLUMNS*ROWS && game.slots[s]<CAPACITY;n++)
                 if (!occupied(s, n % COLUMNS, n / COLUMNS))
                     recruit(s, n % COLUMNS, n / COLUMNS, n % KINDS, n & 1);
             assert(game.slots[s] == CAPACITY);
@@ -330,7 +331,7 @@ static void fullOperations(void) {
             for (int wave = 0; wave < 48 && !outcome(); wave++) {
                 if (race == 2 && mission == 7 && game.tech[0][0] < 2)
                     improve(0, 3);
-                for (int n = 0; n < CAPACITY; n++) {
+                for (int n=0;n<COLUMNS*ROWS && game.slots[0]<CAPACITY;n++) {
                     int c = n % COLUMNS, r = n / COLUMNS;
                     if (!occupied(0, c, r)) {
                         int k = mission == 4 ? 0 :
@@ -370,7 +371,7 @@ static void choirFlagship(void) {
         assert(game.base[1] == 48);
         for (int wave = 0; wave < 20 && !outcome(); wave++) {
             if (game.tech[0][0] < 2) improve(0, 3);
-            for (int n = 0; n < CAPACITY; n++)
+            for (int n=0;n<COLUMNS*ROWS && game.slots[0]<CAPACITY;n++)
                 if (!occupied(0, n % COLUMNS, n / COLUMNS))
                     recruit(0, n % COLUMNS, n / COLUMNS, 1, kits && (n & 1));
             tickWave();
@@ -423,7 +424,7 @@ static void expansionCombat(void) {
             memset(a, 0, sizeof(*a)); memset(b, 0, sizeof(*b));
             a->kind = 4; a->hp = 100; a->position.u = 280; a->position.v = 40;
             a->volleys = race == 2 && special ? 2 : 0;
-            b->hp = 100; b->position.u = 290; b->position.v = 40; b->cooldown = 100;
+            b->hp = 100; b->position.u = 288; b->position.v = 40; b->cooldown = 100;
             if (race == 1 && special) b->shield = 1;
             if (race == 0) {
                 game.count[1] = 0;
@@ -486,7 +487,9 @@ static void expansionWorksAndGoals(void) {
     game.wave = 5; game.count[0] = game.count[1] = 0; tickWave();
     assert(outcome() == -1);
     operation(0, 0, 1, 7, KINDS, 31);
-    assert(game.base[1] == 48 && occupied(1, 3, 2));
+    int assault=0;
+    for (int i=0;i<game.slots[1];i++) assault+=game.roster[1][i].kind==4;
+    assert(game.base[1]==48 && assault>0);
     game.count[0] = 1; game.count[1] = 0;
     game.field[0][0].position.u = PULSE_MIN_U;
     game.field[0][0].position.v = 40;
@@ -590,10 +593,101 @@ static void requisitionQuotes(void) {
     assert(!strcmp(improve(0, 3), "Need more requisition"));
     assert(!memcmp(&saved, &game, sizeof game));
 }
+static void fieldCommand(void) {
+    newMatch(0, 0);
+    game.credits[0] = 100;
+    assert(footprint(0, 2).u == 2 && footprint(0, 2).v == 2);
+    assert(!fitsCell(0, 7, 9, 2));
+    assert(!strcmp(recruit(0, 4, 4, 2, 0), "Formation reinforced"));
+    assert(slotAt(0, 5, 5) == slotAt(0, 4, 4));
+    assert(!fitsCell(0, 5, 5, 0));
+    assert(!fitsMove(0, 5, 5, 7, 9));
+    assert(fitsMove(0, 5, 5, 6, 7));
+    Match before = game;
+    assert(!strcmp(relocate(0, 5, 5, 7, 9), "Position occupied"));
+    assert(!memcmp(&before, &game, sizeof game));
+    game.credits[0] = 0;
+    before = game;
+    assert(!strcmp(recruit(0, 0, 8, 0, 0), "Need more requisition"));
+    assert(!memcmp(&before, &game, sizeof game));
+    game.fighting = 1;
+    Point target = {310, 150};
+    fieldOrder(-1, target);
+    assert(game.orderU[0] && game.orderU[1]);
+    assert(game.orderV[0] >= 0 && game.orderV[0] <= FIELD_WIDTH);
+    assert(game.orderU[0] != game.orderU[1]);
+    before = game;
+    for (int i = 0; i < 60; i++) battle();
+    Match after = game;
+    game = before;
+    for (int i = 0; i < 60; i++) battle();
+    assert(!memcmp(&after, &game, sizeof game));
+    fieldRelease(-1);
+    assert(!game.orderU[0] && !game.orderU[1]);
+    operation(0, 0, 0, 0, KINDS, 31);
+    game.fighting = 1;
+    fieldOrder(-1, target);
+    assert(!game.orderU[0]);
+    newMatch(0,0); game.fighting=1;
+    Vehicle *unit=&game.field[0][0];
+    Point post={unit->position.u-5,unit->position.v+14};
+    fieldOrder(0,post);
+    for (int i=0;i<25;i++) battle();
+    assert(unit->position.u==post.u && unit->position.v==post.v);
+    fieldRelease(0); battle();
+    assert(unit->position.u>post.u);
+
+    newMatch(0, 0);
+    game.slots[0] = 20;
+    game.count[0] = 20;
+    for (int i = 0; i < 20; i++) {
+        Slot *p = &game.roster[0][i];
+        p->column = i % 4; p->row = i / 4; p->kind = 2; p->variant = 0;
+        game.field[0][i].position = (Point){54 + 16 * p->column, 8 + 16 * p->row};
+        game.field[0][i].hp = 7;
+    }
+    game.tick = 123;
+    migrateFormation();
+    assert(game.slots[0] == 20 && game.tick == 123);
+    for (int i = 0; i < 20; i++) {
+        Slot *p = &game.roster[0][i];
+        assert(p->column == 2 * (i % 4) && p->row == 2 * (i / 4));
+        assert(slotAt(0, p->column + 1, p->row + 1) == p);
+        assert(game.field[0][i].hp == 7);
+    }
+}
+
+static void contactScreen(void) {
+    newMatch(0, 1);
+    game.count[0] = 1; game.count[1] = 2;
+    Vehicle *melee = &game.field[0][0], *front = &game.field[1][0], *back = &game.field[1][1];
+    memset(melee, 0, sizeof *melee); memset(front, 0, sizeof *front); memset(back, 0, sizeof *back);
+    melee->kind = 4; melee->hp = 100; melee->position = (Point){280, 88};
+    front->kind = 0; front->hp = 100; front->position = (Point){288, 88};
+    back->kind = 2; back->hp = 100; back->position = (Point){296, 88};
+    front->cooldown = back->cooldown = 100;
+    game.fighting = 1;
+    Match copy = game;
+    battle();
+    assert(front->hp == 95 && back->hp == 100);
+    Match result = game;
+    game = copy; battle();
+    assert(!memcmp(&result, &game, sizeof game));
+    assert(isMelee(0, 4) && isMelee(1, 4) && isMelee(2, 4));
+    /* A long heavy hull on the same line is reachable before a light hull.
+       Both snapshots get the same fleet, weapon, center and cooldown. */
+    game=copy; game.count[1]=1; front->position.u=296; front->kind=2;
+    battle(); assert(front->hp<100);
+    game=copy; game.count[1]=1; front->position.u=296;
+    battle(); assert(front->hp==100);
+}
+
 
 int main(void) {
     testCampaign();
     testTactics();
+    fieldCommand();
+    contactScreen();
     requisitionQuotes();
     expansionCombat();
     expansionWorksAndGoals();

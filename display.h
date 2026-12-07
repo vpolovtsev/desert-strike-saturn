@@ -3,14 +3,16 @@
 #include <sgl.h>
 #include "battle.h"
 enum { ART_PHASE=12 };
-extern int camera;
+extern int camera, cameraV;
 void hideHudForRebuild(void);
 void art(int id);
 void landscape(int site,int locale);
 void backdropMotion(unsigned frame,int inField);
 void present(void);
 void paintUnits(void);
-void arena(int column, int row, int planning, unsigned frame);
+void arena(unsigned frame);
+void deploymentGrid(int column,int row,int kind,int variant,int moving);
+void fieldCursor(Point target,int selected,int wing);
 void panel(int x, int y, int w, int h, int accent);
 void clearText(void);
 void meter(int x, int y, int w, int value, int max, int color);

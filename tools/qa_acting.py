@@ -69,7 +69,7 @@ def fixture_source(fleet: int, mirror: bool = False) -> str:
             for column in range(2):
                 kind = (row + column * 2) % 5
                 variant = column
-                slots.append(f"{{{column},{row},{kind},{variant}}}")
+                slots.append(f"{{{column*2},{row*2},{kind},{variant}}}")
                 u = 184 + column * 72 + (row-2)*4 + (row%2)*16
                 if side:
                     u = 600 - u

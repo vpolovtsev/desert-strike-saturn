@@ -9,6 +9,7 @@ import numpy as np
 from PIL import Image, ImageDraw
 from cel_codec import encode
 from groundglass_ground import BIOMES, NAMES, palette
+from habitat_art import habitat
 
 ROOT=Path(__file__).resolve().parents[1]
 QA=ROOT/'build/qa/groundglass'
@@ -148,22 +149,28 @@ def itinerary(site):
     style,signature=SITES[site];rng=random.Random(1193*site+237)
     supports=((0,1,3),(2,3,0),(3,4,2),(1,5,3),(4,2,1),(5,1,6),(6,11,7),(7,9,12),(8,10,9),(9,11,7),(10,8,12),(11,10,7),(12,8,9),(13,17,16),(14,16,17),(15,17,13),(16,13,14),(17,16,13),(18,14,15))[signature]
     result=[]
-    for band,(v0,step) in enumerate(((-74,112),(-125,89),(-190,118),(159,143))):
-        for i in range((512+step-1)//step):
-            u=(i*step+25+site*19+band*37+rng.randrange(-11,12))%512
-            v=v0+rng.randrange(-11,12);obj=signature if (i+band)%3==0 else supports[(i+2*band)%3]
-            x=(200+u-v-48)%512;y=(91+(u+v)//2-55)%256
-            result.append((obj,x,y))
-    # A spur physically crosses the VDP1 shore into this exact foundation.
-    u=20+(2+(site*3)%7)*40;v=-83
-    result.append((signature,(200+u-v-48)%512,(91+(u+v)//2-55)%256))
-    # Depth order at each scanout row, including objects spanning the torus boundary.
+    # The torus also represents v+256 at u+256. Keep tall silhouettes in
+    # the narrow off-field interval on both copies, never on the 0..175
+    # tactical field. The signature still appears along each site's route.
+    for i in range(5):
+        u=(i*102+25+site*19+rng.randrange(-8,9))%512
+        v=-38-(i%2)*17
+        obj=signature if i%2==0 else supports[i%3]
+        x=(200+u-v-48)%512;y=(91+(u+v)//2-55)%256
+        result.append((obj,x,y))
+    # Distribute low terrain furniture in both axes, not on the linear shore.
+    for i in range(10):
+        u=(site*17+i*53+rng.randrange(-12,13))&511
+        v=16+((i*63+site*13)%181)+rng.randrange(-8,9)
+        obj=19+BIOMES[site]*4+(i+site)%4
+        result.append((obj,(200+u-v-48)&511,(91+(u+v)//2-55)&255))
     return sorted(result,key=lambda a:(a[2]+55)%256)
+
 
 
 def main():
     QA.mkdir(parents=True,exist_ok=True);bases=[bedform(i) for i in range(12)]; stamps=[object_art(i) for i in range(19)]
-    tables=12*4+19+36;blob=bytearray(tables*4)
+    tables=12*4+19+36+12;blob=bytearray(tables*4)
     def record(i,data):
         if len(blob)&1:blob.append(0)
         struct.pack_into('>I',blob,i*4,len(blob));blob.extend(data)
@@ -175,7 +182,8 @@ def main():
         entries=itinerary(site);part=bytearray([style,len(entries)])+words(casts(site))
         for obj,x,y in entries:part.extend(struct.pack('>BBH',obj,y,x))
         record(67+site,part)
+    for k in range(12): record(103+k,encode(pack4(habitat(k,Stamp))))
     (ROOT/'assets/groundglass-relief.bin').write_bytes(blob)
-    print(f'{len(blob)} relief bytes, {len(SITES)} staged sites, {len(stamps)} original set pieces')
+    print(f'{len(blob)} relief bytes, {len(SITES)} sites, 19 landmarks and 12 habitats')
 
 if __name__=='__main__':main()

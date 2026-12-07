@@ -1,0 +1,21 @@
+[
+  {"wait_ms":14000}, {"key":"START"}, {"key":"DOWN"}, {"key":"START"},
+  {"wait_ms":1200,"state":"biome-0-idle","capture":"biome-0-idle-1"},
+  {"wait_ms":400,"capture":"biome-0-idle-2"}, {"wait_ms":400,"capture":"biome-0-idle-3"}, {"wait_ms":400,"capture":"biome-0-idle-4"},
+  {"key":"RIGHT"}, {"key":"DOWN"}, {"key":"B"}, {"key":"B"}, {"key":"A","state":"recruited","capture":"recruited"},
+  {"key":"Y"}, {"key":"DOWN"}, {"key":"A"}, {"key":"B"},
+  {"key":"START","state":"tracking","capture":"tracking"},
+  {"key":"DOWN","hold_ms":500}, {"key":"A","state":"posted"},
+  {"wait_ms":700,"state":"held","capture":"held"},
+  {"key":"X"}, {"key":"RIGHT","hold_ms":550}, {"key":"A"}, {"key":"Y","state":"wing","capture":"wing"},
+  {"key":"DOWN"}, {"key":"A"}, {"key":"B"}, {"key":"B","state":"released","capture":"released"},
+  {"key":"Y"}, {"key":"DOWN"}, {"key":"DOWN"}, {"key":"A","state":"restored","capture":"restored"},
+  {"key":"Y"}, {"key":"UP"}, {"key":"A"},
+  {"key":"RIGHT"}, {"key":"R"}, {"key":"START"},
+  {"wait_ms":1200,"state":"biome-1-idle","capture":"biome-1-idle-1"},
+  {"wait_ms":400,"capture":"biome-1-idle-2"}, {"wait_ms":400,"capture":"biome-1-idle-3"}, {"wait_ms":400,"capture":"biome-1-idle-4"},
+  {"key":"Y"}, {"key":"UP"}, {"key":"A"},
+  {"key":"RIGHT"}, {"key":"R"}, {"key":"START"},
+  {"wait_ms":1200,"state":"biome-2-idle","capture":"biome-2-idle-1"},
+  {"wait_ms":400,"capture":"biome-2-idle-2"}, {"wait_ms":400,"capture":"biome-2-idle-3"}, {"wait_ms":400,"capture":"biome-2-idle-4"}
+]

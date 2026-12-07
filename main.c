@@ -21,6 +21,42 @@ static int armoryView, dossierDirty;
 static const char *message = "";
 static unsigned frame,registryStart;
 static int follow,panSpeed;
+static int selected,wing,attached;
+static Point cursor;
+static int bound(int v,int low,int high) { return v<low?low:v>high?high:v; }
+static void selectField(int first) {
+    int n=game.count[0];
+    selected=-1;
+    for (int j=0;j<n;j++) {
+        if (first>=n) first=0;
+        if (game.field[0][first].hp>0) {
+            selected=first;
+            cursor=game.field[0][first].position;
+            attached=1;
+            break;
+        }
+        first++;
+    }
+}
+static void helm(Uint16 down,Uint16 press) {
+    if (selected<0 || selected>=game.count[0] || game.field[0][selected].hp<=0 ||
+        (press&PER_DGT_TC)) selectField(selected+1);
+    if (selected<0) return;
+    if (press&PER_DGT_TX) wing=!wing;
+    if (press&PER_DGT_TZ) attached=1;
+    if (attached) cursor=game.field[0][selected].position;
+    int dx=!!(down&PER_DGT_KR)-!!(down&PER_DGT_KL);
+    int dy=!!(down&PER_DGT_KD)-!!(down&PER_DGT_KU);
+    /* Inverse of the screen projection. Vertical aim covers as many native
+       pixels as horizontal aim, not half as many along a map diagonal. */
+    if (dx || dy) {
+        attached=0;
+        cursor.u=bound(cursor.u+dx+2*dy,0,LENGTH-1);
+        cursor.v=bound(cursor.v-dx+2*dy,0,FIELD_WIDTH-1);
+    }
+    if (press&PER_DGT_TA) { fieldOrder(wing?-1:selected,cursor); attached=0; }
+    if (press&PER_DGT_TB) { fieldRelease(wing?-1:selected); attached=1; }
+}
 static enum Screen expeditionReturn;
 static unsigned resultStart;
 
@@ -37,14 +73,18 @@ static void enterField(void) {
     locale = game.locale;
     skirmish = game.mission < 0;
     if (!skirmish) dock = node = game.mission;
-    column = 1;
-    row = 2;
+    column=2; row=4;
     kind = 0;
     moving = -1;
     variant = 0;
-    camera = destination = game.fighting ? LENGTH / 2 : 85;
+    wing=0; selectField(0);
+    if (game.fighting && skirmish && selected>=0 && game.orderU[selected]) {
+        cursor=(Point){game.orderU[selected]-1,game.orderV[selected]}; attached=0;
+    }
+    camera=destination=game.fighting?(skirmish?cursor.u:LENGTH/2):90;
+    cameraV=game.fighting && skirmish?cursor.v:FIELD_WIDTH/2;
     panSpeed=shoulderFrames=0;
-    follow = game.fighting;
+    follow=game.fighting;
     paintUnits();
     landscape(game.mission>=0 ? race*PORTS+game.mission : 33+locale,locale);
     musicPlay(game.mission==BLACK_IRIS ? 6 : 1+race);
@@ -61,6 +101,29 @@ static void cameraInput(Uint16 down, Uint16 press) {
     int left = down & PER_DGT_TL, right = down & PER_DGT_TR;
     if (left || right)
         follow = 0;
+    if (game.fighting && skirmish) {
+        if (attached) {
+            destination=bound(cursor.u,35,LENGTH-35);
+            cameraV+=bound(cursor.v-cameraV,-4,4);
+        } else {
+            Point s=project(cursor.u,cursor.v,0);
+            int x=s.u-bound(s.u,82,238),y=s.v-bound(s.v,62,139);
+            destination=bound(camera+(x>>1)+y,20,LENGTH-20);
+            cameraV=bound(cameraV+bound(y-(x>>1),-4,4),0,FIELD_WIDTH);
+        }
+        follow=0; left=right=0;press=0;
+    } else if (!game.fighting) {
+        Point p=cell(0,column,row);
+        cameraV+=bound(p.v-cameraV,-4,4);
+        if (down&(PER_DGT_KL|PER_DGT_KR|PER_DGT_KU|PER_DGT_KD|PER_DGT_TA)) destination=p.u;
+    } else {
+        int sum=0,n=0;
+        for (int s=0;s<2;s++) for (int i=0;i<game.count[s];i++) {
+            Vehicle *v=&game.field[s][i];
+            if (v->hp>0 && v->position.u>camera-100 && v->position.u<camera+100) {sum+=v->position.v;n++;}
+        }
+        if (n) cameraV+=bound(sum/n-cameraV,-3,3);
+    }
     if (follow && game.fighting) {
         int front[2] = {-1, LENGTH + 1};
         for (int side = 0; side < 2; side++)
@@ -220,11 +283,12 @@ static void control(Uint16 down, Uint16 press) {
             else deployOperation();
         } else if (!reel && travel==SORTIE_RELEASE) playFx(SFX_IGNITION+race*2);
     } else if (screen == FIELD) {
-        cameraInput(down, press);
         if ((press & PER_DGT_TY) || (game.fighting && (press & PER_DGT_ST))) {
             change(COMMAND);
             return;
         }
+        if (skirmish && game.fighting) helm(down,press);
+        cameraInput(down,press);
         if (game.fighting) {
             effectsBefore();
             battle();
@@ -264,19 +328,22 @@ static void control(Uint16 down, Uint16 press) {
                 row--;
             if (press & PER_DGT_KD && row < ROWS - 1)
                 row++;
-            if (press & (PER_DGT_KL | PER_DGT_KR | PER_DGT_KU | PER_DGT_KD))
-                destination = 85;
+            if (press & (PER_DGT_KL | PER_DGT_KR | PER_DGT_KU | PER_DGT_KD)) {
+                destination=cell(0,column,row).u;
+                if (moving<0) message="";
+            }
             if (press & PER_DGT_TB) selectKind(1);
             if (press & PER_DGT_TZ) {
                 if (moving >= 0) {
                     message = relocate(0, moving % COLUMNS, moving / COLUMNS, column, row);
                     moving = -1;
                 } else if (occupied(0,column,row)) {
-                    moving = row*COLUMNS + column;
+                    const Slot *s=slotAt(0,column,row);
+                    moving=s->row*COLUMNS+s->column;
                     message = "Unit held / D-pad then Z to swap";
                 } else message = "Select an occupied cell to move";
             } else if (press & PER_DGT_TA) {
-                destination = 85;
+                destination=cell(0,column,row).u;
                 moving = -1;
                 int before = game.credits[0];
                 message = recruit(0, column, row, kind, variant);
@@ -287,6 +354,7 @@ static void control(Uint16 down, Uint16 press) {
                 clearText();
                 follow = 1;
                 game.fighting = 1;
+                if (skirmish) selectField(0);
                 destination = LENGTH / 2;
                 message = "";
             }
@@ -375,9 +443,16 @@ static void hud(void) {
     left(226,7,58,UI_LABEL,"ENEMY CORE");  uiNumber(287,7,24,game.base[1],UI_VALUE);
     meter(9,19,72,game.base[0],24,RGB(7,28,23));
     meter(226,19,85,game.base[1],game.mission==BLACK_IRIS?48:24,RGB(31,9,8));
-    box(0,164,320,60); portrait(race,kind,variant); radar();
-    left(51,168,188,UI_TITLE,live?"Field telemetry":variant?kitName[race][kind]:units[race][kind].name);
-    if (live) {
+    const Slot *held=moving<0?0:slotAt(0,moving%COLUMNS,moving/COLUMNS);
+    int k=held?held->kind:kind, alt=held?held->variant:variant;
+    if (live && skirmish && selected>=0) {k=game.field[0][selected].kind; alt=game.field[0][selected].variant;}
+    box(0,164,320,60); portrait(race,k,alt); radar();
+    left(51,168,188,UI_TITLE,live && !skirmish?"Field telemetry":alt?kitName[race][k]:units[race][k].name);
+    if (live && skirmish) {
+        left(51,180,188,UI_BODY,wing?"Flight selected / formation orders":
+             selected>=0 && game.orderU[selected]?"Unit posted / defend waypoint":"Unit selected / free pursuit");
+        left(51,194,188,UI_HINT,"D-pad aim   Z track   Y pause");
+    } else if (live) {
         int warn=game.mission==BLACK_IRIS && game.tick%PULSE_PERIOD>=PULSE_PERIOD-PULSE_WARNING;
         left(51,180,188,warn?UI_ALERT:UI_BODY,warn?"Danger: pulse grid armed":
              game.relayOwner==0?"Uplink secured: ally +2":game.relayOwner==1?"Uplink secured: foe +2":
@@ -394,11 +469,14 @@ static void hud(void) {
         else uiText(216,194,20,UI_VALUE,UI_RIGHT,"");
         left(51,194,count?162:188,UI_HINT,status);
     } else {
-        left(51,180,30,UI_LABEL,"HIRE"); uiNumber(83,180,18,unitCost(race,kind,variant),UI_VALUE);
-        left(113,180,47,UI_LABEL,"INCOME"); uiNumber(160,180,23,6+2*game.income[0],UI_VALUE);
+        Point f=footprint(race,k);
+        left(51,180,27,UI_LABEL,"REQ"); uiNumber(77,180,16,unitCost(race,k,alt),UI_VALUE);
+        left(98,180,25,UI_LABEL,f.u==1?(f.v==1?"1x1":"1x2"):(f.v==1?"2x1":"2x2"));
+        left(128,180,50,UI_LABEL,isMelee(race,k)?"CONTACT":"REACH");
+        uiNumber(177,180,21,fleetRatings(0,k,alt).reach,UI_VALUE);
         left(51,194,188,UI_HINT,*message?message:"D-pad place   C kits   Z move/swap");
     }
-    commandKeys(live);
+    commandKeys(live?(skirmish?2:1):0);
 }
 static void registry(void) {
     fleetShip(race,frame-registryStart);
@@ -615,9 +693,13 @@ static void draw(void) {
     case BRIEF: transmission();break;
     case CINEMA: flightDeck();break;
     case LOADOUT: armory();break;
-    case FIELD: arena(column,row,!game.fighting,frame);effectsDraw();hud();break;
+    case FIELD:
+        arena(frame);
+        if (!game.fighting) deploymentGrid(column,row,kind,variant,moving);
+        else if (skirmish) fieldCursor(cursor,selected,wing);
+        effectsDraw();hud();break;
     case RESULT: {
-        arena(column,row,0,frame); effectsDraw();
+        arena(frame); effectsDraw();
         if (frame-resultStart<24) break;
         int win=outcome()==1;
         box(14,54,292,121);cockpitSeal(25,62);

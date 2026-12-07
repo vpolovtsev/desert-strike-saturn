@@ -1,7 +1,7 @@
 #ifndef BATTLE_H
 #define BATTLE_H
-#define COLUMNS 4
-#define ROWS 5
+#define COLUMNS 8
+#define ROWS 10
 #define CAPACITY 20
 #define KINDS 5
 #define PULSE_PERIOD 240
@@ -12,6 +12,7 @@
 #define MAX_UNITS 40
 #define LENGTH 600
 #define WIDTH 80
+#define FIELD_WIDTH 176
 typedef struct {
     int u, v;
 } Point;
@@ -37,6 +38,7 @@ typedef struct {
     Vehicle field[2][MAX_UNITS];
     Defense fort[2][2];
     int tech[2][2], seals[2];
+    short orderU[MAX_UNITS], orderV[MAX_UNITS];
 } Match;
 typedef struct {
     char *name, *ability;
@@ -50,6 +52,13 @@ extern const Point heading[8];
 extern const char *kitName[3][KINDS], *kitInfo[3][KINDS];
 extern char *factions[3], *locales[3];
 Point cell(int side, int c, int r);
+Point footprint(int race, int kind);
+int fitsCell(int side, int col, int row, int kind);
+int fitsMove(int side, int fromC, int fromR, int toC, int toR);
+int isMelee(int race, int kind);
+void fieldOrder(int index, Point target);
+void fieldRelease(int index);
+void migrateFormation(void);
 Point building(int side, int tier);
 Point relaySite(int locale);
 int occupied(int side, int c, int r);

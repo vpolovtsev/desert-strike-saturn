@@ -4,7 +4,7 @@
 
 ## Play
 
-Run `play.cmd` from the repository on Windows, or extract `build/Desert-Strike-Prism-Front.zip` and open **`game.cue`** in a Saturn emulator. Keep the ISO and **seven** numbered WAVs alongside it. Opening the ISO alone omits the soundtrack.
+Run `play.cmd` on Windows, or extract `build/Desert-Strike-Field-Command.zip` and open **`game.cue`** in a Saturn emulator. Keep the ISO and **seven** numbered WAVs alongside it. Opening the ISO alone omits the soundtrack.
 
 Press **Start** at the title. **Left/Right** selects a fleet, **Up/Down** switches Campaign / Free Skirmish, **X** toggles that faction's guidance, and **C** restores the last battle checkpoint. In skirmish, shoulders choose the theater; every chassis and kit is available. In campaign, **Start** opens the navigation chart.
 
@@ -50,6 +50,10 @@ The amber transponder in each zone is neutral at the start of every wave. Hold i
 
 ## Command bar
 
+Deployment has **8 columns × 10 rows**, with room for up to 20 purchased formations. The outlined footprint must fit, even on a refit or swap. Green means a legal position; orange means blocked. The dotted ring shows weapon reach against a light target. Broad chassis can make contact earlier, but are easier to hit. Put a Beacon Ram, Prism Fang or Rift Stag ahead of a vulnerable gun: all three close quickly, punish exposed guns and weaken the return shot at contact.
+
+**Live free skirmish:** The D-pad moves the gold ground cursor in screen directions. **A** posts the selected unit: it travels there, defends the position and fires at targets in reach. **C** selects the next living unit; **X** toggles individual or whole-flight orders. **B** releases the selection to pursue and attack the enemy base; **Z** tracks the selected unit without cancelling its order. Hold orders survive a checkpoint but not a new wave. Story waves still fight automatically.
+
 | Control | Action |
 | --- | --- |
 | D-pad | Choose a deployment cell |
@@ -62,7 +66,7 @@ The amber transponder in each zone is neutral at the start of every wave. Hold i
 | Start | Deploy, or pause a wave in progress |
 | Y | Open the command menu, including save and load |
 
-The portrait identifies the selected unit. Above each field chassis, **two turquoise rails** mean ally and **one orange dart** means foe. In a same-fleet fight the opponent also wears amber armor, so an overlapping unit can still be identified by its body. A hollow light diamond marks your helm; an amber box marks cargo and crossed sights mark prey or a toll gun. The live radar shows both sides and the camera; gold marks the expedition objective. During wave battles shoulder input takes over from automatic tracking until the next wave.
+The portrait identifies the selected unit. Above each field chassis, **two turquoise rails** mean ally and **one orange dart** means foe. In a same-fleet fight the opponent also wears amber armor. On expeditions a hollow light diamond marks your helm, an amber box marks cargo and crossed sights mark prey or a toll gun. The radar shows both sides; gold marks the expedition objective. In story waves, shoulders override automatic tracking until the next wave.
 
 **Before spending:** Base Works shows the selected installation or chassis, its current and next stats, price, and balance left or short. Defense hull is its actual condition: an upgrade also repairs it. Fleet-wide doctrines preview their effect on the chassis you were inspecting in deployment. In the armory, **IN CELL / VIEW** compares the installed and proposed chassis, including doctrines; **STOCK / VIEW** on an empty cell compares against the candidate's standard pattern. A shorter cooldown is better. The refit fee appears before you press X.
 
@@ -74,11 +78,11 @@ The **outer sentry** and **inner battery** fire independently. Attackers strike 
 
 ## Checkpoints
 
-Use **Y → Save checkpoint** during normal deployment or battle. **Load checkpoint** restores the live formation, relay, doctrines and mission counters. Restoring a battle does not rewind the pilot. New writes use battle v3 (unchanged) and pilot v3 (three additional expedition ranks). Battle v2 and pilot v1/v2 migrate; an existing pilot starts at the first expedition with its campaign, kits and guidance intact. A damaged newest journal can fall back to the other valid generation. The old prototype v1 *battle* layout remains incompatible.
+Use **Y → Save checkpoint** during deployment or battle. **Load checkpoint** restores the live formation, orders, relay, doctrines and mission counters without rewinding the pilot. Battle v4 reads v2/v3: each old purchase receives a dedicated 2×2 bay, with hull, upgrades and economy retained. Pilot v3 continues to read v1/v2. A damaged newest journal falls back to the other valid generation. Prototype v1 *battles* remain incompatible.
 
 ## Graphics and audio
 
-VDP1 draws the carrier exterior, flight deck, escort and breaking Iris rings as real-time polygons. On the battlefield every chassis has ten sculpted poses: neutral, five movement keys, a brace, a strike, a follow-through and a settle. A unit still strides while reloading if its target moves out of range. The Survey Kite, Anchor Rig and Horizon Array retain those actions from three extra bearings. **C → Z** in the armory cycles four native 96×80 studies and the live sprites; the kit markings and model geometry are the same ones you see in combat.
+VDP1 draws the carrier exterior, flight deck, escort and breaking Iris rings as real-time polygons. Field chassis have ten travel keys, five firing/recovery keys and a resting cel. At rest the body flexes about a moving joint while the foot stays planted; antennas, counterweights and feelers continue to move. Living forts keep their own clock. The Survey Kite, Anchor Rig and Horizon Array retain extra bearings. **C → Z** in the armory cycles four native 96×80 studies and the field sprites.
 
 The transit lanes reserve light and local contrast for moving units. Impassable cutaways use nine original indexed textures: cable trenches, pressure mains, shattered blocks, three kinds of inlaid stone, spawning hollows, reed beds and teeth. `tools/prism_faces.py` bakes all nine materials and five command crests into one resident 4 KiB VDP1 bank. VDP2 applies a signed atmospheric color offset only to the distant bitmap: never to the pixel-art units or lettering.
 

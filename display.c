@@ -1,6 +1,7 @@
 #include "chassis_art.h"
 #include "atmosphere.h"
 #include "phase_field.h"
+#include "campaign.h"
 #include "tactics.h"
 #define BASE_ART 0x6a000
 #define ROAD_ART 0x76000
@@ -15,7 +16,6 @@
 typedef char FieldVramBounds[(CONTACT_ART+CONTACT_BYTES<=CREST_CLUT &&
                               CREST_ART==CREST_CLUT+32 &&
                               CREST_CLUT+CREST_BYTES==ROAD_ART)?1:-1];
-enum { PANEL_WIDTH=40 };
 /* Cropped bearings occupy the chassis slot and the gap before sector hulls. */
 #define TURN_A 0x61c00
 #define PROP_A 0x68a00
@@ -98,10 +98,12 @@ static void orbitPlate(int race) {
 }
 extern void sectorBackdrop(void);
 const Uint16 accent[] = {RGB(30, 18, 7), RGB(13, 26, 30), RGB(16, 27, 10)};
-int camera;
+int camera, cameraV=WIDTH/2;
+static int scrollX(void) { return camera-(cameraV-WIDTH/2); }
+static int scrollY(void) { return (camera+cameraV-WIDTH/2)>>1; }
 static int currentArt = -1;
 static int fieldSite, residentSite=-1, visibleSite=-1;
-static int submittedCamera;
+static Point submittedScroll;
 #include "groundglass_ground.inc"
 #include "groundglass_relief.inc"
 static int revealArt, revealHud;
@@ -122,7 +124,7 @@ void hideHudForRebuild(void) {
 }
 void landscape(int site,int locale) {
     fieldSite=site;
-    submittedCamera=camera;
+    submittedScroll=(Point){scrollX(),scrollY()};
     art(1+locale);
 }
 void art(int id) {
@@ -132,7 +134,7 @@ void art(int id) {
     if (id==currentArt && (!land || visibleSite==fieldSite))
         return;
     if (land) {
-        static const signed char grade[3][3]={{-19,-18,-7},{-15,-13,3},{-18,-8,-9}};
+        static const signed char grade[3][3]={{-3,-4,-3},{-4,-4,-2},{-4,-2,-3}};
         slColOffsetAUse(NBG1ON);
         slColOffsetA(grade[id-1][0],grade[id-1][1],grade[id-1][2]);
         slColOffsetOn(NBG1ON);
@@ -218,8 +220,7 @@ void present(void) {
 Point project(int u, int v, int z) {
     /* Snap world and camera independently. Odd camera positions must translate
        the whole field, not reshape every other edge of the tessellation. */
-    Point p = {160 + u - v + WIDTH/2 - camera,
-               111 + ((u + v - WIDTH/2) >> 1) - (camera >> 1) - z};
+    Point p = {200+u-v-scrollX(),91+((u+v)>>1)-scrollY()-z};
     return p;
 }
 static void quad(Point a, Point b, Point c, Point d, Uint16 color, int depth) {
@@ -239,9 +240,9 @@ static void quad(Point a, Point b, Point c, Point d, Uint16 color, int depth) {
 }
 
 static void tile(int u, int v, int w, int d, int z, Uint16 color, int depth) {
-    int x=160+u-v+WIDTH/2-camera;
-    int sum=u+v-WIDTH/2;
-    int y=111+(sum>>1)-(camera>>1)-z;
+    int x=200+u-v-scrollX();
+    int sum=u+v;
+    int y=91+(sum>>1)-scrollY()-z;
     Point a={x,y}, b={x+w,y+((sum+w)>>1)-(sum>>1)};
     Point c={x+w-d,y+((sum+w+d)>>1)-(sum>>1)};
     Point e={x-d,y+((sum+d)>>1)-(sum>>1)};
@@ -382,8 +383,10 @@ static void fieldFurniture(void) {
 /* Banks never change while a match is running. A third fleet cannot enter
    an existing battle; its memory can safely host the active fleet's cels. */
 static const unsigned char *activeCuts;
+static void livingPrepare(void);
 void paintUnits(void) {
     fieldFurniture();
+    livingPrepare();
     effectsInit();
     int a=game.race[0],b=game.race[1];
     int pair=(a==2 || b==2)?((a==1 || b==1)?2:1):0;
@@ -461,7 +464,8 @@ static void unitMarks(int side,int index,Point p,int top) {
           (index==tac.stage*2+1 && game.field[1][tac.stage*2].hp<=0))))
         crest(side?4:3,x+(lead?16:0),y-7);
 }
-static void drawVehicle(int s, int i) {
+#include "living_actors.inc"
+static void drawVehicle(int s, int i,unsigned frame) {
     Vehicle *v = &game.field[s][i];
     Point pos = v->position;
     if (v->hp <= 0)
@@ -509,7 +513,9 @@ static void drawVehicle(int s, int i) {
     sprite.SRCA = (addr + 32 + pose*fieldUnits(cut,6)*8)/8;
     sprite.XA = p.u - 160 - 24 + ((sprite.CTRL & 0x10) ? 48-cut[0]-cut[2] : cut[0]);
     sprite.YA = p.v - 112 - 36 + cut[1];
-    slSetSprite(&sprite, depth * 65536);
+    if (!pose) restingBody(&sprite,race,k,s,i,frame,depth);
+    else slSetSprite(&sprite,depth*65536);
+    livingUnit(&sprite,race,k,s,i,frame,depth,!pose?0:pose<=10?1:2);
     unitMarks(s,i,p,cut[1]);
 }
 static void structures(int s,unsigned frame) {
@@ -534,6 +540,7 @@ static void structures(int s,unsigned frame) {
         sprite.XA = pos.u - 160 - 28;
         sprite.YA = pos.v - 112 - 44;
         slSetSprite(&sprite, depth * 65536);
+        if (!dead) livingFort(race,t,s,pos,frame,depth,d?d->flash:0);
         if (d && !dead) {
             for (int n = 0; n < d->level; n++)
                 tile(x + 2 + 3 * n, y + w - 2, 2, 2, 1, accent[race], depth - 4);
@@ -562,87 +569,24 @@ static void mapPanel(Point a,Point b,Point c,Point d,int material,int phase,int 
     sprite.YD = d.v - 112;
     slSetSprite(&sprite, depth * 65536);
 }
-static void road(int u,int v,int width,int material,int phase,int depth) {
-    mapPanel(project(u,v,0),project(u+PANEL_WIDTH,v,0),
-             project(u+PANEL_WIDTH,v+width,0),project(u,v+width,0),material,phase,0,56,depth);
-}
-
-static void terrainDetail(int u,int loc,int phase) {
-    static const Uint16 marking[] = {RGB(23,16,9),RGB(22,20,13),RGB(12,20,18)};
-    if ((game.mission==-2 ? (u%400>=200) : (u>=200 && u<400))) {
-        int v = loc == 0 ? 0 : loc == 1 ? 28 : 48;
-        int width = loc == 0 ? 32 : loc == 1 ? 24 : 32;
-        road(u,v,width,1,phase,486);
-        /* Broken survey marks describe the perimeter without painting over
-           the induction inlay, stone berm or flooded shelf that they mark. */
-        int edge=loc==2?v:v+width-1;
-        tile(u+3,edge,7,1,0,marking[loc],483);
-        if (loc==1) tile(u+3,v,7,1,0,marking[loc],483);
-    }
-}
-
-/* Farther banks silhouette the vistas; the near alluvial fan runs under
-   the bottom of the viewport. There is no exposed back side of a board. */
-static int basinEdge(int col,int band,int side) {
-    static const short edges[2][4]={{0,12,28,45},{0,23,62,189}};
-    static const signed char drift[]={-2,-4,-3,-1,2,4,5,3,0,-3,-6,-5,-1,3,4,1};
-    int jitter=(drift[(col+band+side*7)&15]*band)>>1;
-    return side?WIDTH+edges[side][band]+jitter:-edges[side][band]-jitter;
-}
-static const signed char shoreZ[3][2][4]={
-    {{0,3,8,5},{0,-4,-10,-13}}, {{0,2,4,8},{0,-2,-7,-9}},
-    {{0,-2,0,1},{0,-3,-6,-8}}};
-static int shoreLine(int col,int step,int band,int side) {
-    int a=basinEdge(col,band,side);
-    return a+(basinEdge(col+1,band,side)-a)*step/PANEL_WIDTH;
-}
-static void shore(int u,int col,int side,int loc,int phase) {
-    /* Cut one painting across adjoining slopes; do not squeeze the whole
-       56-row image into each thin contour. The outer near apron starts a new bank. */
-    static const unsigned char crops[2][3][2]={{{0,15},{15,20},{35,21}},{{0,20},{20,36},{0,56}}};
-    const signed char *z=shoreZ[loc][side];
-    int bandV=side?WIDTH:0;
-    Point a=project(u,bandV,0),b=project(u+PANEL_WIDTH,bandV,0);
-    for (int i=1;i<=3;i++) {
-        Point c=project(u+PANEL_WIDTH,basinEdge(col+1,i,side),z[i]);
-        Point d=project(u,basinEdge(col,i,side),z[i]);
-        const unsigned char *crop=crops[side][i-1];
-        mapPanel(a,b,c,d,2,phase,crop[0],crop[1],502+i);
-        a=d;b=c;
-    }
-}
-/* Connect the raised VDP1 berm to a foundation painted on the VDP2 plain.
-   Each shared contour is sampled at both edges of the access way. */
-static void approach(int center,int loc) {
-    if (center<camera-285 || center>camera+165) return;
-    int left=center-5,right=center+5,cl=left/PANEL_WIDTH,cr=right/PANEL_WIDTH;
-    Point a=project(left,1,0),b=project(right,1,0);
-    for (int band=1;band<=4;band++) {
-        int vl=-78,vr=-78,h=0;
-        if (band<4) {
-            vl=shoreLine(cl,left-cl*PANEL_WIDTH,band,0);
-            vr=shoreLine(cr,right-cr*PANEL_WIDTH,band,0);
-            h=shoreZ[loc][0][band];
-        }
-        Point c=project(right,vr,h),d=project(left,vl,h);
-        quad(a,b,c,d,spurBed,484);
-        Point p={a.u+2,a.v+1},q={d.u+2,d.v+1};
-        quad(a,p,q,d,spurRim,483);
-        a=d;b=c;
+/* The visible bed is one continuous VDP2 landscape. Only tactically active
+   ground gets material inlays; do not draw an opaque playfield or perimeter. */
+static void terrainPocket(int loc) {
+    static const unsigned char range[3][2]={{0,69},{61,114},{105,175}};
+    int lo=range[loc][0],hi=range[loc][1];
+    static const Uint16 mark[]={RGB(22,18,11),RGB(13,23,25),RGB(12,23,19)};
+    for (int i=0;i<5;i++) {
+        int u=204+i*40, v=lo+9+((fieldSite+i*13)%29),w=14+(i&1)*8,d=8+(i&2)*2;
+        mapPanel(project(u,v,0),project(u+w,v,0),project(u+w,v+d,0),project(u,v+d,0),
+                 1,fieldSite+i,(i*6)%36,15,487);
+        tile(u,lo,7,1,0,mark[loc],484); tile(u+22,hi,7,1,0,mark[loc],484);
     }
 }
 
 static void basinProp(int u, int side, int loc) {
     int seed = u / 40;
-    /* The near shore stays far enough from the lane that even the tallest
-       sprite cannot project over it; the far shore can sit closer. */
-    /* Anchor to the mesh itself: exact near edge, midpoint of far strip. */
-    int v=shoreLine(seed,18,2,side),z=shoreZ[loc][side][2];
-    if (!side) {
-        v=(v+shoreLine(seed,18,3,0))>>1;
-        z=(z+shoreZ[loc][0][3])>>1;
-    }
-    Point pos={u+18,v},p=project(pos.u,v,z);
+    int v=side?(game.mission==-2?WIDTH:FIELD_WIDTH)+18+(seed&3)*3:-15-((seed*5)&15);
+    Point pos={u+18,v},p=project(pos.u,v,0);
     int frame = loc * 2 + ((seed / 3 + side) & 1);
     int addr = frame < 3 ? PROP_A + frame * PROP_BYTES : PROP_B + (frame - 3) * PROP_BYTES;
     int w = 30 + (seed % 3) * 5, h = w * 56 / 48;
@@ -660,11 +604,9 @@ static void basinProp(int u, int side, int loc) {
     slSetSprite(&sprite, depthAt(pos) * 65536);
 }
 
-/* Shore installations are scenery, not targets. Keep the road-side sightline
-   clear, including when the camera follows the leading vehicle. */
+/* Set pieces occupy a turnout off the navigable ground. */
 static void installation(int u,int loc,unsigned frame) {
-    int col=u/PANEL_WIDTH,v=shoreLine(col,u-col*PANEL_WIDTH,2,0);
-    Point pos={u,v},p=project(u,v,shoreZ[loc][0][2]);
+    Point pos={u,-12},p=project(u,pos.v,0);
     if (!intersects(p,-28,-56,27,7)) return;
     int addr=LANDMARK_BASE+loc*LANDMARK_BYTES;
     int pose=((frame+(unsigned)u)>>4)&1;
@@ -681,12 +623,12 @@ static void irisGrid(int u) {
     int warn=game.fighting && t>=PULSE_PERIOD-PULSE_WARNING;
     Uint16 ink=impact ? RGB(31,28,16) : warn && ((t>>2)&1) ? RGB(31,16,4) : RGB(19,8,7);
     tile(u,1,38,2,1,ink,479);
-    tile(u,WIDTH-3,38,2,1,ink,479);
+    tile(u,FIELD_WIDTH-3,38,2,1,ink,479);
     if (u==PULSE_MIN_U || u+40==PULSE_MAX_U)
-        tile(u==PULSE_MIN_U?u:u+38,1,2,WIDTH-2,1,ink,478);
+        tile(u==PULSE_MIN_U?u:u+38,1,2,FIELD_WIDTH-2,1,ink,478);
     if (warn || impact) {
         int scan=impact ? t*3 : (t&15)*2;
-        tile(u+scan,3,2,WIDTH-6,1,ink,480);
+        tile(u+scan,3,2,FIELD_WIDTH-6,1,ink,480);
     }
 }
 static void relay(unsigned frame) {
@@ -781,29 +723,22 @@ static void tacObjective(unsigned frame) {
 }
 
 #include "prism_land.inc"
-void arena(int column, int row, int planning, unsigned frame) {
+#include "living_land.inc"
+void arena(unsigned frame) {
     int loc = game.locale;
     /* NBG1 registers latch one presentation BEFORE the VDP1 list built
        below reaches scanout. Feed the matching previously submitted camera. */
-    slScrPosNbg1((submittedCamera&511)*65536,((submittedCamera>>1)&255)*65536);
-    submittedCamera=camera;
-    /* Inverse isometric x/y bounds: all visible ground, even beyond either
-       base cap. Offscreen portions are rejected with the projected corners. */
-    int first=(camera-260)/PANEL_WIDTH-1, last=(camera+225)/PANEL_WIDTH+1;
-    for (int col=first;col<=last;col++) {
-        int u=col*PANEL_WIDTH;
-        road(u,0,WIDTH,0,col,490);
-        for (int side=0;side<2;side++) {
-            shore(u,col,side,loc,col);
-            if (u>=0 && u<(game.mission==-2?TAC_LENGTH:LENGTH) &&
-                ((col+side+fieldSite)&3)==0) basinProp(u,side,loc);
-        }
-        if (game.mission!=-2) terrainDetail(u,loc,col);
-        if (game.mission==7) irisGrid(u);
+    slScrPosNbg1((submittedScroll.u&511)*65536,(submittedScroll.v&255)*65536);
+    submittedScroll=(Point){scrollX(),scrollY()};
+    int end=game.mission==-2?TAC_LENGTH:LENGTH;
+    for (int u=0;u<end;u+=80) {
+        if (u<camera-300 || u>camera+260) continue;
+        basinProp(u,(u/80+fieldSite)&1,loc);
     }
-    int junction=20+(2+(fieldSite*3)%7)*40;
-    approach(junction,loc);
-    if (junction+512<(game.mission==-2?TAC_LENGTH:LENGTH)) approach(junction+512,loc);
+    if (game.mission!=-2) terrainPocket(loc);
+    if (game.mission==BLACK_IRIS)
+        for (int u=PULSE_MIN_U;u<PULSE_MAX_U;u+=40) irisGrid(u);
+    livingLand(fieldSite,frame);
     int anchor=102+(fieldSite*29%90);
     installation(anchor,loc,frame); installation(anchor+321,loc,frame);
     if (game.mission==-2) {
@@ -813,22 +748,54 @@ void arena(int column, int row, int planning, unsigned frame) {
     } else {
         relay(frame);
     }
-    if (game.mission!=-2 && planning && camera <= 325) {
-        for (int c = 0; c < COLUMNS; c++)
-            for (int r = 0; r < ROWS; r++) {
-                Point p = cell(0, c, r);
-                tile(p.u - 1, p.v - 1, 2, 2, 0, RGB(26, 23, 16), 452);
-            }
-        Point p = cell(0, column, row);
-        int ink = occupied(0, column, row) ? RGB(31, 16, 9) : RGB(24, 31, 24);
-        tile(p.u - 7, p.v - 7, 14, 1, 0, ink, 450);
-        tile(p.u - 7, p.v + 6, 14, 1, 0, ink, 450);
-        tile(p.u - 7, p.v - 7, 1, 14, 0, ink, 450);
-        tile(p.u + 6, p.v - 7, 1, 14, 0, ink, 450);
-    }
     for (int s = 0; s < 2; s++) {
         if (game.mission!=-2) structures(s,frame);
         for (int i = 0; i < game.count[s]; i++)
-            drawVehicle(s, i);
+            drawVehicle(s,i,frame);
     }
+}
+
+static void rails(int u,int v,int w,int h,int ink,int depth) {
+    tile(u,v,w,1,0,ink,depth);tile(u,v+h-1,w,1,0,ink,depth);
+    tile(u,v,1,h,0,ink,depth);tile(u+w-1,v,1,h,0,ink,depth);
+}
+void deploymentGrid(int column,int row,int kind,int variant,int moving) {
+    const Slot *held=moving<0?0:slotAt(0,moving%COLUMNS,moving/COLUMNS);
+    if (held) { kind=held->kind; variant=held->variant; }
+    Point p=cell(0,column,row),size=footprint(game.race[0],kind);
+    if (held) {
+        const Slot *dest=slotAt(0,column,row);
+        if (dest) p=cell(0,dest->column,dest->row);
+    }
+    int fit=held?fitsMove(0,held->column,held->row,column,row):fitsCell(0,column,row,kind);
+    for (int i=0;i<game.slots[0];i++) {
+        const Slot *s=&game.roster[0][i];Point b=cell(0,s->column,s->row),f=footprint(game.race[0],s->kind);
+        rails(b.u-7,b.v-7,16*f.u-2,16*f.v-2,RGB(11,21,20),461);
+    }
+    for (int c=0;c<COLUMNS;c++) for (int r=0;r<ROWS;r++) {
+        Point b=cell(0,c,r),s=project(b.u,b.v,0);
+        if (s.u>=0 && s.u<320 && s.v>=26 && s.v<164)
+            tile(b.u-1,b.v-1,2,2,0,RGB(19,20,17),463);
+    }
+    rails(p.u-8,p.v-8,16*size.u,16*size.v,fit?RGB(13,31,24):RGB(31,13,8),450);
+    int reach=fleetRatings(0,kind,variant).reach;
+    p.u+=(size.u-1)*8; p.v+=(size.v-1)*8;
+    /* Fixed-point compass rose shows the weapon envelope, not sprite size. */
+    static const signed char ring[16][2]={{64,0},{59,24},{45,45},{24,59},{0,64},
+        {-24,59},{-45,45},{-59,24},{-64,0},{-59,-24},{-45,-45},{-24,-59},
+        {0,-64},{24,-59},{45,-45},{59,-24}};
+    for (int j=0;j<16;j++)
+        tile(p.u+(reach*ring[j][0]>>6)+(ring[j][0]>0?1:ring[j][0]<0?-1:0)*(size.u-1)*4,
+             p.v+(reach*ring[j][1]>>6)+(ring[j][1]>0?1:ring[j][1]<0?-1:0)*(size.v-1)*4,
+             3,2,0,RGB(24,24,12),460);
+}
+void fieldCursor(Point target,int selected,int wing) {
+    if (selected<0) return;
+    for (int i=0;i<game.count[0];i++) if ((wing || selected==i) && game.field[0][i].hp>0) {
+        Point p=game.field[0][i].position;
+        tile(p.u-6,p.v+5,12,2,1,RGB(10,31,22),451);
+        if (i==selected && game.orderU[i]) rails(game.orderU[i]-6,game.orderV[i]-5,11,11,RGB(7,26,20),449);
+    }
+    rails(target.u-7,target.v-7,15,15,RGB(31,27,11),448);
+    tile(target.u-2,target.v-1,5,2,0,RGB(31,31,23),448);
 }

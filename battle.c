@@ -1,5 +1,6 @@
 #include "battle.h"
 #include "tactics.h"
+#include <string.h>
 Match game;
 unsigned char pursuing[2][MAX_UNITS];
 char *factions[] = {"Meridian Union", "Aurelian Court", "Marrow Choir"};
@@ -9,17 +10,17 @@ const Unit units[3][KINDS] = {
      {"Anchor Rig", "Plated industrial walker", 5, 15, 3, 27, 30, 2},
      {"Horizon Array", "Long-range coil / siege bonus", 6, 8, 4, 47, 39, 2},
      {"Patchwing", "Repairs a nearby damaged ally", 5, 9, 1, 25, 30, 1},
-     {"Beacon Ram", "Siege bonus grows with volleys", 7, 17, 3, 19, 32, 2}},
+     {"Beacon Ram", "Contact ram / stacking siege impact", 7, 17, 3, 8, 32, 1}},
     {{"Halo Guard", "Glaive / opening shield", 5, 10, 3, 25, 25, 2},
      {"Vesper Harp", "Arc / jumps to two neighbors", 7, 10, 3, 36, 33, 2},
      {"Crown Lance", "Prism / charged critical", 9, 17, 5, 44, 43, 2},
      {"Chime Warden", "Replenishes nearby shields", 6, 10, 2, 28, 34, 2},
-     {"Prism Fang", "Punishes shields and plating", 7, 13, 4, 24, 29, 2}},
+     {"Prism Fang", "Contact blades / pierces plating", 7, 13, 4, 8, 29, 1}},
     {{"Tick Twins", "Two hatchlings per cell", 2, 3, 1, 12, 19, 1},
      {"Briar Eel", "Acid spit / regeneration", 3, 7, 2, 27, 26, 1},
      {"Blister Pod", "Burst / sacrificial splash", 3, 5, 6, 12, 22, 1},
      {"Nurse Moth", "Regenerates nearby allies", 5, 8, 1, 22, 35, 1},
-     {"Rift Stag", "Charges every third volley", 6, 12, 3, 20, 27, 1}}};
+     {"Rift Stag", "Contact charge / third strike surge", 6, 12, 3, 8, 27, 1}}};
 const char *kitName[3][KINDS] = {{"Interceptor", "Bulwark", "Breacher", "Trauma Wing", "Demolition Ram"},
     {"Vanguard", "Conductor", "Sunlance", "Resonator", "Hardlight Fang"},
     {"Rippers", "Spitter", "Bombard", "Brood Nurse", "Stampede"}};
@@ -29,8 +30,11 @@ const char *kitInfo[3][KINDS] = {{"Breaks shields, less armor", "More armor, slo
 /* Specialist deltas: price, health, power, range, delay, movement period. */
 static const signed char kitStats[3][KINDS][6] = {
     {{1,-2,0,0,0,0}, {1,5,0,0,8,0}, {1,0,2,-10,0,0}, {1,0,0,0,8,0}, {1,-4,0,0,0,0}},
-    {{1,-2,0,0,6,0}, {1,0,1,-8,0,0}, {1,-5,0,8,0,0}, {1,-3,0,0,0,0}, {1,0,0,-6,0,0}},
+    {{1,-2,0,0,6,0}, {1,0,1,-8,0,0}, {1,-5,0,8,0,0}, {1,-3,0,0,0,0}, {1,0,0,-2,0,0}},
     {{1,0,0,0,0,1}, {1,-2,0,8,0,0}, {1,0,2,0,0,1}, {1,0,0,0,8,0}, {1,-3,0,0,0,0}}};
+int isMelee(int race, int kind) {
+    return race >= 0 && race < 3 && kind == 4;
+}
 static int stat(int race, int kind, int variant, int which) {
     const Unit *u = &units[race][kind];
     int base = which == 0 ? u->cost : which == 1 ? u->hp : which == 2 ? u->power :
@@ -113,24 +117,27 @@ WorkStats workStats(int side, int item, int kind, int variant) {
     return result;
 }
 int terrainAt(int locale, Point p) {
-    if (p.u < 200 || p.u > 400)
-        return 0;
-    return locale == 0 ? p.v < 32 : locale == 1 ? p.v >= 28 && p.v <= 52 :
-           locale == 2 ? p.v >= 48 : 0;
+    if (p.u < 200 || p.u > 400) return 0;
+    if (game.mission == -2)
+        return locale == 0 ? p.v < 32 : locale == 1 ? p.v >= 28 && p.v <= 52 :
+               locale == 2 ? p.v >= 48 : 0;
+    return locale == 0 ? p.v < 70 : locale == 1 ? p.v >= 61 && p.v <= 114 :
+           locale == 2 ? p.v >= 105 : 0;
 }
 const Point heading[8] = {{8, 0}, {6, 6}, {0, 8}, {-6, 6}, {-8, 0}, {-6, -6}, {0, -8}, {6, -6}};
 Point cell(int side, int c, int r) {
-    Point p = {54 + c * 16, 8 + r * 16};
+    Point p = {54 + c * 16, 16 + r * 16};
     if (side)
         p.u = LENGTH - p.u;
     return p;
 }
 Point relaySite(int locale) {
-    Point p = {300, 16 + 24 * locale};
+    Point p = {300, (game.mission == -2 ? 16 : 64) + 24 * locale};
     return p;
 }
 Point building(int side, int tier) {
-    Point p = {tier == 0 ? 42 : tier == 1 ? 23 : 7, WIDTH / 2};
+    Point p = {tier == 0 ? 42 : tier == 1 ? 23 : 7,
+               (game.mission == -2 ? WIDTH : FIELD_WIDTH) / 2};
     if (side)
         p.u = LENGTH - p.u;
     return p;
@@ -140,14 +147,110 @@ static int sq(Point a, Point b) {
     return u * u + v * v;
 }
 static int mag(int a) { return a < 0 ? -a : a; }
-const Slot *slotAt(int s, int c, int r) {
-    for (int i = 0; i < game.slots[s]; i++) {
-        const Slot *p = &game.roster[s][i];
-        if (p->column == c && p->row == r) return p;
+Point footprint(int race, int kind) {
+    static const unsigned char sizes[3][KINDS][2] = {
+        {{1,1},{2,1},{2,2},{1,2},{2,2}},
+        {{1,1},{1,2},{2,2},{1,2},{2,1}},
+        {{1,1},{1,2},{2,2},{1,2},{2,1}}
+    };
+    Point p = {1, 1};
+    if (race >= 0 && race < 3 && kind >= 0 && kind < KINDS) {
+        p.u = sizes[race][kind][0]; p.v = sizes[race][kind][1];
     }
-    return 0;
+    return p;
+}
+static int slotIndex(int s, int c, int r) {
+    if (s < 0 || s > 1 || c < 0 || c >= COLUMNS || r < 0 || r >= ROWS) return -1;
+    for (int i = 0; i < game.slots[s]; i++) {
+        Slot *p = &game.roster[s][i];
+        Point size = footprint(game.race[s], p->kind);
+        if (c >= p->column && c < p->column + size.u &&
+            r >= p->row && r < p->row + size.v) return i;
+    }
+    return -1;
+}
+const Slot *slotAt(int s, int c, int r) {
+    int i = slotIndex(s, c, r);
+    return i < 0 ? 0 : &game.roster[s][i];
 }
 int occupied(int s, int c, int r) { return slotAt(s, c, r) != 0; }
+static int fitExcept(int s, int c, int r, int kind, int a, int b) {
+    Point size = footprint(game.race[s], kind);
+    if (c < 0 || r < 0 || c + size.u > COLUMNS || r + size.v > ROWS) return 0;
+    for (int i = 0; i < game.slots[s]; i++) {
+        Slot *p = &game.roster[s][i];
+        Point other = footprint(game.race[s], p->kind);
+        if (i != a && i != b && c < p->column + other.u && c + size.u > p->column &&
+            r < p->row + other.v && r + size.v > p->row) return 0;
+    }
+    return 1;
+}
+int fitsCell(int s, int c, int r, int kind) {
+    return s >= 0 && s < 2 && kind >= 0 && kind < KINDS &&
+           fitExcept(s, c, r, kind, -1, -1);
+}
+static Point slotCenter(int s, const Slot *slot) {
+    Point p = cell(s, slot->column, slot->row);
+    Point size = footprint(game.race[s], slot->kind);
+    p.u += (s ? -8 : 8) * (size.u - 1);
+    p.v += 8 * (size.v - 1);
+    return p;
+}
+static int clamp(int n, int lo, int hi) {
+    return n < lo ? lo : n > hi ? hi : n;
+}
+void migrateFormation(void) {
+    for (int i = 0; i < MAX_UNITS; i++) game.orderU[i] = game.orderV[i] = 0;
+    for (int s = 0; s < 2; s++) {
+        if (game.fighting) {
+            /* Translate an encounter as a whole. Scaling the fronts according
+               to their old home cells would move opponents out of contact. */
+            int dv=(FIELD_WIDTH-WIDTH)/2;
+            for (int i=0;i<game.count[s];i++) {
+                game.field[s][i].position.v+=dv;
+                game.field[s][i].aim.v+=dv;
+            }
+            for (int t=0;t<2;t++) game.fort[s][t].aim.v+=dv;
+        }
+        int body = 0;
+        for (int i = 0; i < game.slots[s]; i++) {
+            Slot *slot = &game.roster[s][i];
+            slot->column *= 2;
+            slot->row *= 2;
+            if (game.fighting) continue;
+            Point now = slotCenter(s, slot);
+            int copies = game.race[s] == 2 && slot->kind == 0 ? 2 : 1;
+            for (int n = 0; n < copies && body < game.count[s]; n++, body++) {
+                Vehicle *v = &game.field[s][body];
+                v->position=now;
+                if (copies==2) v->position.v+=n?3:-3;
+                v->aim=v->position;
+            }
+        }
+    }
+}
+void fieldOrder(int index, Point target) {
+    if (game.mission != -1 || !game.fighting || index < -1 || index >= game.count[0]) return;
+    target.u = clamp(target.u, 0, LENGTH);
+    target.v = clamp(target.v, 0, FIELD_WIDTH);
+    int rank = 0, total = 0;
+    if (index < 0)
+        for (int i = 0; i < game.count[0]; i++) total += game.field[0][i].hp > 0;
+    for (int i = 0; i < game.count[0]; i++) {
+        if ((index >= 0 && i != index) || game.field[0][i].hp <= 0) continue;
+        int columns = total < 5 ? total : 5;
+        int du = index < 0 ? (2 * (rank % columns) - (columns - 1)) * 6 : 0;
+        int dv = index < 0 ? (2 * (rank / columns) - ((total - 1) / columns)) * 6 : 0;
+        game.orderU[i] = clamp(target.u + du, 0, LENGTH) + 1;
+        game.orderV[i] = clamp(target.v + dv, 0, FIELD_WIDTH);
+        rank++;
+    }
+}
+void fieldRelease(int index) {
+    if (game.mission != -1 || index < -1 || index >= game.count[0]) return;
+    for (int i = 0; i < game.count[0]; i++)
+        if (index < 0 || i == index) game.orderU[i] = game.orderV[i] = 0;
+}
 int refitFee(int race, const Slot *from, int kind, int variant) {
     if (!from) return -1;
     if (from->kind == kind && from->variant == variant) return 0;
@@ -156,6 +259,7 @@ int refitFee(int race, const Slot *from, int kind, int variant) {
     return 2 + (difference > 0 ? difference : 0);
 }
 static void deploy(void) {
+    for (int i = 0; i < MAX_UNITS; i++) game.orderU[i] = game.orderV[i] = 0;
     for (int s = 0; s < 2; s++) {
         game.count[s] = 0;
         for (int i = 0; i < game.slots[s]; i++) {
@@ -164,7 +268,7 @@ static void deploy(void) {
             int copies = race == 2 && k == 0 ? 2 : 1;
             for (int n = 0; n < copies; n++) {
                 Vehicle v = {0};
-                v.position = cell(s, slot.column, slot.row);
+                v.position = slotCenter(s, &slot);
                 if (copies == 2)
                     v.position.v += n ? 3 : -3;
                 v.kind = k;
@@ -183,7 +287,7 @@ char *recruit(int s, int c, int r, int k, int variant) {
         r >= ROWS || k < 0 || k >= KINDS || variant < 0 || variant > 1 ||
         (s == 0 && (k >= game.kinds || (variant && !(game.kits & (1 << k))))))
         return "Unavailable";
-    if (game.slots[s] >= CAPACITY || occupied(s, c, r))
+    if (game.slots[s] >= CAPACITY || !fitsCell(s, c, r, k))
         return "Position occupied";
     int cost = unitCost(game.race[s], k, variant);
     if (game.credits[s] < cost)
@@ -195,23 +299,44 @@ char *recruit(int s, int c, int r, int k, int variant) {
     return "Formation reinforced";
 }
 char *buy(int s, int c, int r, int k) { return recruit(s, c, r, k, 0); }
+int fitsMove(int s, int fromC, int fromR, int toC, int toR) {
+    if (s < 0 || s > 1 || game.fighting || fromC < 0 || fromC >= COLUMNS ||
+        fromR < 0 || fromR >= ROWS || toC < 0 || toC >= COLUMNS || toR < 0 || toR >= ROWS)
+        return 0;
+    int from = slotIndex(s, fromC, fromR), to = slotIndex(s, toC, toR);
+    if (from < 0) return 0;
+    if (to == from) return 1;
+    Slot *a = &game.roster[s][from];
+    int ac = a->column, ar = a->row;
+    int bc = to >= 0 ? game.roster[s][to].column : toC;
+    int br = to >= 0 ? game.roster[s][to].row : toR;
+    if (!fitExcept(s, bc, br, a->kind, from, to)) return 0;
+    if (to >= 0) {
+        Slot *b = &game.roster[s][to];
+        Point x = footprint(game.race[s], a->kind), y = footprint(game.race[s], b->kind);
+        if (!fitExcept(s, ac, ar, b->kind, from, to) ||
+            (bc < ac + y.u && bc + x.u > ac && br < ar + y.v && br + x.v > ar))
+            return 0;
+    }
+    return 1;
+}
 char *relocate(int s, int fromC, int fromR, int toC, int toR) {
     if (s < 0 || s > 1 || game.fighting || fromC < 0 || fromC >= COLUMNS ||
         fromR < 0 || fromR >= ROWS || toC < 0 || toC >= COLUMNS || toR < 0 || toR >= ROWS)
         return "Unavailable";
-    int from = -1, to = -1;
-    for (int i = 0; i < game.slots[s]; i++) {
-        Slot *p = &game.roster[s][i];
-        if (p->column == fromC && p->row == fromR) from = i;
-        if (p->column == toC && p->row == toR) to = i;
-    }
+    int from = slotIndex(s, fromC, fromR), to = slotIndex(s, toC, toR);
     if (from < 0) return "No unit there";
-    game.roster[s][from].column = toC;
-    game.roster[s][from].row = toR;
-    if (to >= 0 && to != from) {
-        game.roster[s][to].column = fromC;
-        game.roster[s][to].row = fromR;
+    if (to == from) return "Formation rearranged";
+    Slot *a = &game.roster[s][from];
+    int ac = a->column, ar = a->row;
+    int bc = to >= 0 ? game.roster[s][to].column : toC;
+    int br = to >= 0 ? game.roster[s][to].row : toR;
+    if (!fitsMove(s, fromC, fromR, toC, toR)) return "Position occupied";
+    if (to >= 0) {
+        Slot *b = &game.roster[s][to];
+        b->column = ac; b->row = ar;
     }
+    a->column = bc; a->row = br;
     deploy();
     return "Formation rearranged";
 }
@@ -220,19 +345,18 @@ char *refit(int s, int c, int r, int k, int variant) {
         r >= ROWS || k < 0 || k >= KINDS || variant < 0 || variant > 1 ||
         (s == 0 && (k >= game.kinds || (variant && !(game.kits & (1 << k))))))
         return "Unavailable";
-    for (int i = 0; i < game.slots[s]; i++) {
-        Slot *p = &game.roster[s][i];
-        if (p->column != c || p->row != r) continue;
-        int cost = refitFee(game.race[s], p, k, variant);
-        if (!cost) return "Already equipped";
-        if (game.credits[s] < cost) return "Need more requisition";
-        game.credits[s] -= cost;
-        p->kind = k;
-        p->variant = variant;
-        deploy();
-        return "Chassis refitted";
-    }
-    return "No unit there";
+    int i = slotIndex(s, c, r);
+    if (i < 0) return "No unit there";
+    Slot *p = &game.roster[s][i];
+    int cost = refitFee(game.race[s], p, k, variant);
+    if (!cost) return "Already equipped";
+    if (!fitExcept(s, p->column, p->row, k, i, -1)) return "Position occupied";
+    if (game.credits[s] < cost) return "Need more requisition";
+    game.credits[s] -= cost;
+    p->kind = k;
+    p->variant = variant;
+    deploy();
+    return "Chassis refitted";
 }
 int price(int s, int item) {
     if (s < 0 || s > 1 || item < 0 || item > 4) return 0;
@@ -262,8 +386,7 @@ char *improve(int s, int item) {
     return item == 2 ? "Round income increased" : "Defense upgraded and restored";
 }
 void operation(int race, int locale, int defender, int mission, int kinds, int kits) {
-    static const Match empty = {0};
-    game = empty;
+    memset(&game,0,sizeof game);
     game.race[0] = race;
     game.race[1] = defender;
     game.locale = locale;
@@ -285,13 +408,13 @@ void operation(int race, int locale, int defender, int mission, int kinds, int k
     /* The timed breach supplies an offensive reserve, not extra income. */
     if (mission == 4) game.credits[0] += 12;
     /* Later operations open with a more developed defender. */
-    if (mission >= 1) buy(1, 2, 3, 1);
+    if (mission >= 1) buy(1, 4, 3, 1);
     if (mission == 7) {
         game.base[1] = 48;
         game.credits[1] += unitCost(defender, 4, 0);
-        buy(1, 3, 2, 4);
+        buy(1, 5, 1, 4);
     }
-    if (mission == 2 || mission == 4) buy(1, 1, 1, 2);
+    if (mission == 2 || mission == 4) buy(1, 4, 6, 2);
 }
 void newMatch(int race, int locale) { operation(race, locale, locale, -1, KINDS, 31); }
 int outcome(void) {
@@ -312,10 +435,8 @@ static void enemyShop(void) {
         improve(s, (w / 3) % 2);
     if ((game.mission < 0 || game.mission >= 5) && w % 3 == 1)
         improve(s, 3 + (w / 3) % 2);
-    for (int i = 0; i < CAPACITY; i++) {
-        int n = (w * 7 + i * 3) % CAPACITY, c = n % COLUMNS, r = n / COLUMNS;
-        if (occupied(s, c, r))
-            continue;
+    for (int i = 0; i < COLUMNS * ROWS; i++) {
+        int n=(w*7+i*13)%(COLUMNS*ROWS), c=n%COLUMNS, r=n/COLUMNS;
         int modern = game.mission < 0 || game.mission >= 5;
         int k = (w + i) % (modern ? KINDS : 3);
         int variant = modern && (w + i) % 3 == 0;
@@ -323,9 +444,9 @@ static void enemyShop(void) {
             k = 0; variant = 0;
         }
         if (unitCost(game.race[s], k, variant) > game.credits[s]) break;
+        if (!fitsCell(s, c, r, k)) continue;
         recruit(s, c, r, k, variant);
-        if (i >= 1)
-            break;
+        break;
     }
 }
 static int dir(int u, int v) {
@@ -370,11 +491,23 @@ static int closest(int s, Point p) {
     }
     return best;
 }
-static void hitUnit(int s, int i, int target, int *damage) {
+/* Weapon reach starts at the edge of a chassis, not the middle of the
+   neighboring deployment cell. Narrow hulls are the baseline point target. */
+static int hullGap(Point a,Point b,Point extent) {
+    int u=mag(a.u-b.u)-extent.u, v=mag(a.v-b.v)-extent.v;
+    if (u<0) u=0;
+    if (v<0) v=0;
+    return u*u+v*v;
+}
+static void hitUnit(int s,int i,int target,int *damage,int gap) {
     Vehicle *v = &game.field[s][i];
     int race = game.race[s], k = v->kind;
     int power = currentShot(s,k,v->variant);
     Vehicle *victim = &game.field[1 - s][target];
+    /* Contact specialists punish exposed guns; ranged chassis struggle in contact. */
+    if (isMelee(race, k) && !isMelee(game.race[1 - s], victim->kind)) power += 2;
+    if (!isMelee(race, k) && isMelee(game.race[1 - s], victim->kind) &&
+        gap<=64 && power>1) power--;
     if (race == 1 && k == 2 && v->volleys % 3 == 0) power += 4;
     if (race == 1 && k == 4 && (victim->shield > 0 ||
         (game.race[1 - s] == 0 && victim->kind == 1)))
@@ -412,17 +545,20 @@ void battle(void) {
     int healing[2][MAX_UNITS] = {{0}}, shielding[2][MAX_UNITS] = {{0}};
     Point next[2][MAX_UNITS];
     int nearest[2][MAX_UNITS], distance[2][MAX_UNITS];
-    int presence[2] = {0, 0}, paceReady[4];
+    Point hull[2][MAX_UNITS];
+    int presence[2] = {0, 0}, paceReady[5];
     if (!game.fighting || outcome()) {
         game.fighting = 0;
         return;
     }
     game.tick++;
-    for (int p = 1; p <= 3; p++) paceReady[p] = !(game.tick % p);
+    for (int p = 1; p <= 4; p++) paceReady[p] = !(game.tick % p);
     Point relay = relaySite(game.locale);
     for (int s = 0; s < 2; s++)
         for (int i = 0; i < game.count[s]; i++) {
             nearest[s][i] = -1;
+            Point f=footprint(game.race[s],game.field[s][i].kind);
+            hull[s][i]=(Point){(f.u-1)*4,(f.v-1)*4};
             if (game.field[s][i].hp > 0 && sq(game.field[s][i].position, relay) <= 24 * 24)
                 presence[s] = 1;
         }
@@ -432,7 +568,8 @@ void battle(void) {
         for (int j = 0; j < game.count[1]; j++) {
             Vehicle *b = &game.field[1][j];
             if (b->hp <= 0) continue;
-            int d = sq(a->position, b->position);
+            Point extent={hull[0][i].u+hull[1][j].u,hull[0][i].v+hull[1][j].v};
+            int d=hullGap(a->position,b->position,extent);
             if (nearest[0][i] < 0 || d < distance[0][i]) {
                 nearest[0][i] = j;
                 distance[0][i] = d;
@@ -504,14 +641,23 @@ void battle(void) {
                 v->hp++;
             int j = nearest[s][i];
             Point goal = j < 0 ? building(enemy, tier) : game.field[enemy][j].position;
-            int du = goal.u - v->position.u, dv = goal.v - v->position.v;
-            if (du || dv)
-                v->facing = dir(du, dv);
-            pursuing[s][i] = sq(v->position, goal) > range * range;
-            if (pursuing[s][i]) {
-                if (paceReady[pace])
-                    next[s][i] = advance(v, goal);
-            } else if (!v->cooldown) {
+            int gap=j>=0?distance[s][i]:hullGap(v->position,goal,hull[s][i]);
+            int inRange=gap<=range*range;
+            Point movement = goal;
+            int ordered = !s && game.mission == -1 && game.orderU[i];
+            if (ordered) {
+                movement.u = game.orderU[i] - 1;
+                movement.v = game.orderV[i];
+            }
+            int du=movement.u-v->position.u,dv=movement.v-v->position.v;
+            pursuing[s][i]=ordered?(du || dv):!inRange;
+            if (!pursuing[s][i] || (inRange && !v->cooldown)) {
+                du=goal.u-v->position.u; dv=goal.v-v->position.v;
+            }
+            if (du || dv) v->facing=dir(du,dv);
+            if (pursuing[s][i] && paceReady[pace])
+                next[s][i] = advance(v, movement);
+            if (inRange && !v->cooldown) {
                 v->aim = goal;
                 v->flash = 6;
                 v->cooldown = fleetCycle(race, k, v->variant, game.tech[s][1]);
@@ -535,7 +681,7 @@ void battle(void) {
                     if (best >= 0) healing[s][best] += 3 + 2 * v->variant;
                 }
                 if (j >= 0)
-                    hitUnit(s, i, j, damage[enemy]);
+                    hitUnit(s,i,j,damage[enemy],gap);
                 else {
                     int bonus = race == 0 && k == 2 ? 3 : 0;
                     if (race == 0 && k == 4)

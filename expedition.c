@@ -42,6 +42,7 @@ void expeditionOpen(int race) { fleet=race; desk(); }
 static void launch(void) {
     tacStart(fleet,chapter); course=0; result=0;
     camera=game.field[0][tac.lead].position.u;
+    cameraV=WIDTH/2;
     if (camera<85) camera=85; else if (camera>TAC_LENGTH-85) camera=TAC_LENGTH-85;
     paintUnits(); landscape(24+fleet*3+chapter,game.locale); musicPlay(1+fleet); page(LIVE);
 }
@@ -128,7 +129,7 @@ static void telemetry(void) {
 }
 void expeditionDraw(unsigned frame) {
     if (mode==DESK) { fleetShip(fleet,frame); catalog(); return; }
-    arena(0,0,0,frame);
+    arena(frame);
     if (mode!=SUSPENDED) effectsDraw();
     if (mode==LIVE) { telemetry(); return; }
     if (mode==DEBRIEF && reveal>0) { reveal--; return; }

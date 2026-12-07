@@ -8,6 +8,7 @@ and audit completed emulator runs with `proof`. No game state is injected.
 import argparse
 import gzip
 import json
+import re
 import shutil
 import struct
 from pathlib import Path
@@ -19,7 +20,7 @@ from PIL import Image, ImageDraw
 import flight_probe
 import flight_recovery
 import groundglass_ground
-import cel_codec
+import living_relief_proof
 import qa_backup
 from terrain_proof import native, rgb555
 
@@ -33,7 +34,7 @@ def require(condition, message):
         raise ValueError(message)
 
 
-def scenario():
+def scenario(expeditions=False):
     steps = [{'wait_ms': 14000, 'key': 'START'}]
     def key(name, delay=180):
         steps.append({'wait_ms': delay, 'key': name})
@@ -53,6 +54,17 @@ def scenario():
             steps.append({'wait_ms': 650, 'state': label, 'capture': label})
             key('Y'); key('UP'); key('A', 350)  # command -> return to chart
         key('B', 500)
+    if expeditions:
+        for fleet in range(3):
+            key('RIGHT',500); key('Y',500)
+            for chapter in range(3):
+                if chapter!=2: key('RIGHT' if chapter==0 else 'LEFT')
+                key('A',500); key('C',750)
+                steps.append({'key':'FAST','hold_ms':600})
+                label=f'r{fleet}-c{chapter}-field'
+                steps.append({'state':label,'capture':label})
+                key('Y'); key('B',350)
+            key('B',450)
     return steps
 
 
@@ -111,23 +123,6 @@ def state_vram(path):
     return memory(b'VDP1\0'),memory(b'VDP2\0')
 
 
-def relief_bitmap(blob,site,ground):
-    """Independently compose a full native underlay from the pressed art records."""
-    offsets=(*struct.unpack_from('>103I',blob),len(blob))
-    def record(i): return blob[offsets[i]:offsets[i+1]]
-    def pixels(i,w,h):
-        raw=np.frombuffer(cel_codec.decode(record(i),w*h//2,word_padded=True),np.uint8)
-        return np.column_stack((raw>>4,raw&15)).reshape(h,w)
-    scene=record(67+site)
-    mineral=np.frombuffer(ground,dtype='>u2',count=16,offset=2*GROUP)
-    enamel=np.frombuffer(scene,dtype='>u2',count=16,offset=2)
-    grain=np.vstack([pixels(scene[0]*4+i,128,16) for i in range(4)])
-    plane=np.tile(mineral[grain.repeat(2,0).repeat(2,1)],(2,2))
-    for obj,y,x in struct.iter_unpack('>BBH',scene[34:34+4*scene[1]]):
-        stamp=pixels(48+obj,96,76)
-        sy,sx=np.nonzero(stamp)
-        plane[(y+sy)%256,(x+sx)%512]=enamel[stamp[sy,sx]]
-    return plane
 
 
 def inspect_capture(run, label, site, expected, relief, symbols, expedition=False):
@@ -146,35 +141,41 @@ def inspect_capture(run, label, site, expected, relief, symbols, expedition=Fals
                 f'{label}: not the requested ordinary planning field')
     vram, vdp2 = state_vram(state)
     native_plane=np.frombuffer(vdp2,dtype='<u2',count=512*256).reshape(256,512)
-    require(np.array_equal(native_plane,relief_bitmap(relief,site,expected)),
+    authored = living_relief_proof.bitmap(site, relief, expected)
+    require(np.array_equal(native_plane,authored),
             f'{label}: scanned backdrop differs from the authored 512x256 scene')
     words = np.frombuffer(vram, dtype='<u2').astype('>u2').tobytes()
     require(words[BASE:BASE+SIZE] == expected, f'{label}: installed ground bytes differ from site {site}')
-    selected = []
-    for q in struct.iter_unpack('<16H', vram):
-        if q[0] & 0x8000:
-            break
-        src, clut = q[4]*8, q[3]*8
-        if (q[0] & 15) == 2 and q[2] == 0xc8 and clut == BASE:
-            require(BASE+32 <= src < BASE+GROUP and (src-(BASE+32)) % 896 == 0
-                    and q[5] == (4 << 8 | 56), f'{label}: invalid lane panel command')
-            selected.append((src-BASE-32)//896)
-    else:
-        raise ValueError(f'{label}: VDP1 command table has no END')
-    require(selected, f'{label}: no VDP1 commands select the lane slot')
+    # VDP1 no longer supplies a full lane. Ground is proven by the native
+    # plane and by actual RGB555 colors present in the captured field below.
     frame = cv2.imread(str(shot))
     require(frame is not None, f'{label}: missing capture')
     frame = native(frame)
     colors = rgb555(frame[35:155, 18:302])
-    palette = np.frombuffer(expected[:32], dtype='>u2')[1:] & 0x7fff
-    counts = {int(c): int(np.count_nonzero(colors == c)) for c in set(palette.tolist())}
-    visible = {c: n for c, n in counts.items() if n >= 10}
-    require(len(visible) >= 3 and sum(visible.values()) >= 100,
-            f'{label}: insufficient actual lane RGB555 colors in captured field: {visible}')
+    camera = struct.unpack('>i', flight_probe.region(ram, symbols['camera'], 4))[0]
+    camera_v = struct.unpack('>i', flight_probe.region(ram, symbols['cameraV'], 4))[0]
+    scroll_x, scroll_y = camera-(camera_v-40), (camera+camera_v-40)>>1
+    # NBG1 offsets are signed eight-bit intensity before RGB555 reduction.
+    # Sample the open ground away from HUD and allow one quantization step.
+    # First locate the neighboring scanout phase cheaply; then score all pixels.
+    yy,xx=np.ogrid[35:155,18:302]
+    def channels(v): return np.stack([(v>>k)&31 for k in (0,5,10)],axis=-1).astype(np.int16)
+    shown=channels(colors)
+    terrain=channels(authored)
+    radius=12 if expedition else 2
+    def matches(dx,dy,step):
+        target=terrain[(yy[::step]+scroll_y+dy)&255,(xx[:,::step]+scroll_x+dx)&511]
+        return np.all(abs(shown[::step,::step]-target)<=1,axis=2)
+    _,_,dx,dy=max((np.count_nonzero(matches(dx,dy,4)),-abs(dx)-abs(dy),dx,dy)
+        for dy in range(-radius,radius+1) for dx in range(-radius,radius+1))
+    match=matches(dx,dy,1)
+    best=(int(match.sum()),int(np.unique(colors[match]).size),dx,dy)
+    require(best[0]>colors.size*0.50 and best[1]>=5,
+            f'{label}: little world-registered ground in the scanout: {best}')
     return {'site': site, 'name': groundglass_ground.NAMES[site], 'installed_bytes': SIZE,
             'verified_backdrop_texels':512*256,
-            'lane_panels': sorted(set(selected)), 'visible_lane_colors': len(visible),
-            'visible_lane_pixels': sum(visible.values()), 'state': str(state), 'capture': str(shot)}, frame
+            'visible_ground_colors': best[1], 'visible_ground_pixels': best[0],
+            'scanout_camera_delta': best[2:], 'state': str(state), 'capture': str(shot)}, frame
 
 
 def proof(campaign, expedition, output):
@@ -183,6 +184,12 @@ def proof(campaign, expedition, output):
     cs, es = flight_probe.load_symbols(cmap), flight_probe.load_symbols(emap)
     require('game' in cs and all(k in es for k in ('game', 'tac', 'tacGates')),
             'disc linker maps lack required symbols')
+    for symbols, link_map in ((cs,cmap),(es,emap)):
+        text = Path(link_map).read_text()
+        for address, name in re.findall(r'^\s*(0x[0-9a-fA-F]+)\s+(cameraV|camera)\s*$', text, re.M):
+            symbols[name] = int(address,16)
+        require('camera' in symbols and 'cameraV' in symbols,
+                f'{link_map}: missing camera symbols for native scanout proof')
     blob = (ROOT / 'assets/groundglass-ground.bin').read_bytes()
     relief=(ROOT/'assets/groundglass-relief.bin').read_bytes()
     installed = [groundglass_ground.installed_bytes(blob, site) for site in range(36)]
@@ -202,7 +209,9 @@ def proof(campaign, expedition, output):
     for fleet in range(3):
         for chapter in range(3):
             site = 24+fleet*3+chapter
-            row, _ = inspect_capture(expedition, f'r{fleet}-c{chapter}-gate', site, installed[site], relief, es, True)
+            prefix=f'r{fleet}-c{chapter}'
+            label=prefix+('-field' if (expedition/(prefix+'-field.mc0')).exists() else '-gate')
+            row, _ = inspect_capture(expedition,label,site,installed[site],relief,es,True)
             records.append(row)
     output.mkdir(parents=True, exist_ok=True)
     sheet = Image.new('RGB', (8*320, 3*(224+18)), (12, 12, 16))
@@ -213,7 +222,7 @@ def proof(campaign, expedition, output):
         draw.text((x+4, y+2), f'p{i//8}-{i%8} {groundglass_ground.NAMES[i]}', fill='white')
     sheet.save(output/'campaign-contact.png')
     report = {'fixture': 'all-clear pilot for navigation only; no campaign wins claimed',
-              'method': 'exact VDP1 lane banks and VDP2 RGB555 bitmaps; distorted-sprite commands and native field pixels; lane uniqueness excludes palettes',
+              'method': 'exact VDP1 installed banks and VDP2 RGB555 bitmap; authored ground colors in native scanout; panel uniqueness excludes palettes',
               'unique_packed_lane_maps': len(seen), 'fields': records,
               'visual_acceptance': 'pending human inspection', 'hardware_verified': False}
     (output/'groundglass-proof.json').write_text(json.dumps(report, indent=2)+'\n', encoding='utf-8')
@@ -224,14 +233,15 @@ def proof(campaign, expedition, output):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest='command', required=True)
-    sub.add_parser('scenario', help='print controller-only scenario JSON')
+    s=sub.add_parser('scenario', help='print controller-only scenario JSON')
+    s.add_argument('--expeditions',action='store_true',help='also visit all nine unlocked sorties')
     s = sub.add_parser('seed', help='create isolated all-clear v3 pilot fixture')
     s.add_argument('source_sav', type=Path); s.add_argument('target_key_sav', type=Path); s.add_argument('dest', type=Path)
     p = sub.add_parser('proof', help='audit campaign and expedition captures')
     p.add_argument('campaign_run', type=Path); p.add_argument('expedition_run', type=Path); p.add_argument('output', type=Path)
     args = parser.parse_args()
     if args.command == 'scenario':
-        print(json.dumps(scenario(), indent=2))
+        print(json.dumps(scenario(args.expeditions), indent=2))
     elif args.command == 'seed':
         seed(args.source_sav, args.target_key_sav, args.dest)
     else:

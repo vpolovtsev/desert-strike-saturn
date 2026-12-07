@@ -4,15 +4,16 @@
 #include "campaign.h"
 #include <stddef.h>
 
-/* Match v2 is the exact prefix through fort; v3 appends doctrines and
-   objective counters. Pilot v1 used destination 5 for the anchorage. */
+/* Match v2 ends at the forts; v3 adds doctrines and objective counters;
+   v4 preserves the prefix and appends durable field orders. */
 typedef struct { Uint32 version, serial, checksum; } Header;
 static struct { Header h; union { Match match; Logbook book; } body; } record;
-typedef struct { Uint32 version, bytes, oldBytes; Uint8 names[2][12]; } Journal;
+typedef struct { Uint32 version, bytes, prior, oldest; Uint8 names[2][12]; } Journal;
 typedef char MatchV2Prefix[(offsetof(Match, tech) == 3208) ? 1 : -1];
-static Journal checkpoint = {0x44530003, sizeof(Match), offsetof(Match,tech), {"DSSTRIKE_A", "DSSTRIKE_B"}};
+typedef char MatchV3Prefix[(offsetof(Match, orderU) == 3232) ? 1 : -1];
+static Journal checkpoint = {0x44530004, sizeof(Match), offsetof(Match,orderU), offsetof(Match,tech), {"DSSTRIKE_A", "DSSTRIKE_B"}};
 typedef char PilotPrefix[(offsetof(Logbook,sorties)==7)?1:-1];
-static Journal pilot = {0x53470003, sizeof(Logbook), offsetof(Logbook,sorties), {"DSS_LOG_A", "DSS_LOG_B"}};
+static Journal pilot = {0x53470003, sizeof(Logbook), offsetof(Logbook,sorties), offsetof(Logbook,sorties), {"DSS_LOG_A", "DSS_LOG_B"}};
 /* Cold BIOS storage in the Saturn's other 1 MiB work-RAM bank, not the
    fast executable/VDP1 staging bank. The upper 128 KiB of LWRAM belong
    to SatLink; no program sections or DMA buffers occupy this reservation. */
@@ -39,11 +40,11 @@ static int readSlot(Journal *j, int slot) {
     BupDir entry;
     if (BUP_Dir(0, j->names[slot], 1, &entry) != 1) return 0;
     Uint32 bytes = entry.datasize - sizeof(Header);
-    if ((bytes != j->bytes && bytes != j->oldBytes) ||
+    if ((bytes != j->bytes && bytes != j->prior && bytes != j->oldest) ||
         BUP_Read(0, j->names[slot], (Uint8 *)&record)) return 0;
-    if ((record.h.version != j->version || bytes != j->bytes) &&
-        !(bytes==j->oldBytes && (record.h.version==j->version-1 ||
-          (j==&pilot && record.h.version==0x53470001)))) return 0;
+    if (!(record.h.version==j->version && bytes==j->bytes) &&
+        !(record.h.version==j->version-1 && bytes==j->prior) &&
+        !(record.h.version==j->version-2 && bytes==j->oldest)) return 0;
     return record.h.checksum == checksum(bytes);
 }
 static int newest(Journal *j, Uint32 *serial) {
@@ -104,12 +105,14 @@ int loadMatch(void) {
     if (!fetch(&checkpoint)) return 0;
     if (record.h.version != checkpoint.version) {
         Uint8 *bytes=(Uint8 *)&record.body.match;
-        for (unsigned i=checkpoint.oldBytes;i<checkpoint.bytes;i++) bytes[i]=0;
-        if (record.body.match.mission<0) {
+        unsigned prefix=record.h.version==checkpoint.version-1 ? checkpoint.prior : checkpoint.oldest;
+        for (unsigned i=prefix;i<checkpoint.bytes;i++) bytes[i]=0;
+        if (record.h.version==checkpoint.version-2 && record.body.match.mission<0) {
             record.body.match.kinds=KINDS;
             record.body.match.kits=(1<<KINDS)-1;
         }
     }
     game = record.body.match;
+    if (record.h.version!=checkpoint.version) migrateFormation();
     return 1;
 }

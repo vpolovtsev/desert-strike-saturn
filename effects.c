@@ -77,6 +77,10 @@ static void fire(Point from, Point to, int race, int kind, int height) {
         spawn(from, AURA, race, SUPPORT, 14, 22);
         return;
     }
+    if (height==10 && game.mission!=-2 && isMelee(race,kind)) {
+        spawn(to,BLAST,race,CORE,14,12);
+        return;
+    }
     q=allocate(1);
     if (!q) return;
     q->u=from.u*16; q->v=from.v*16;
