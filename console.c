@@ -566,6 +566,8 @@ void radar(void) {
     enum { W=66, H=29 };
     static Uint32 last[4][W], terrain[W];
     static int terrainKey=-2;
+    static int siteMission=-3, siteRace=-1, siteLocale=-1;
+    static unsigned char siteX[2][3], siteY[2][3];
     Uint32 mask[2][W] = {{0}};
     int expedition=game.mission==-2, length=expedition?TAC_LENGTH:LENGTH;
     int key=expedition ? game.race[0]*3+tac.chapter : -1;
@@ -587,11 +589,27 @@ void radar(void) {
         }
         radarFresh=1;
     }
+    if (!expedition && (siteMission!=game.mission || siteRace!=game.race[0] ||
+                        siteLocale!=game.locale)) {
+        siteMission=game.mission; siteRace=game.race[0]; siteLocale=game.locale;
+        for (int s=0;s<2;s++) for (int t=0;t<3;t++) {
+            Point p=building(s,t);
+            int size=t+1;
+            siteX[s][t]=p.u*(W-size)/LENGTH;
+            siteY[s][t]=p.v*(H-size)/FIELD_WIDTH;
+        }
+    }
     if (left<0) left=0;
     if (right>=W) right=W-1;
     for (int s=0;s<2;s++) {
-        int gate=s?W-4:1;
-        if (!expedition) mask[s][gate]=mask[s][gate+1]=mask[s][gate+2]=31u<<12;
+        if (!expedition) for (int t=0;t<3;t++) {
+            int alive=t<2 ? game.fort[s][t].hp>0 : game.base[s]>0;
+            if (alive) {
+                int size=t+1, x=siteX[s][t], y=siteY[s][t];
+                Uint32 bits=((1u<<size)-1)<<y;
+                for (int dx=0;dx<size;dx++) mask[s][x+dx]|=bits;
+            }
+        }
         for (int i=0;i<game.count[s];i++) {
             Vehicle *v=&game.field[s][i];
             if (v->hp<=0) continue;
@@ -613,12 +631,17 @@ void radar(void) {
         Uint32 target=(x>=targetX && x<=targetX+2) ? targetY : 0;
         Uint32 dirty=radarFresh ? all : (a^last[0][x])|(b^last[1][x])|
             (view^last[2][x])|(target^last[3][x]);
+        Uint32 oldA=last[0][x], oldB=last[1][x], oldView=last[2][x], oldTarget=last[3][x];
         Uint32 ground=terrain[x];
         last[0][x]=a; last[1][x]=b; last[2][x]=view; last[3][x]=target;
-        for (int y=0;dirty;y++,dirty>>=1,a>>=1,b>>=1,view>>=1,target>>=1,ground>>=1) if (dirty & 1u) {
-            hud[(170+y)*512+247+x]=(b&1)?RGB(31,9,6):(a&1)?RGB(9,29,21):
-                (target&1)?RGB(31,23,6):(view&1)?RGB(18,23,19):
-                (ground&1)?RGB(6,13,16):(!(x&7) || y%7==0)?RGB(4,10,10):RGB(2,7,7);
+        for (int y=0;dirty;y++,dirty>>=1,a>>=1,b>>=1,view>>=1,target>>=1,ground>>=1,
+             oldA>>=1,oldB>>=1,oldView>>=1,oldTarget>>=1) if (dirty & 1u) {
+            Uint16 paper=(ground&1)?RGB(6,13,16):(!(x&7) || y%7==0)?RGB(4,10,10):RGB(2,7,7);
+            Uint16 color=(b&1)?RGB(31,9,6):(a&1)?RGB(9,29,21):
+                (target&1)?RGB(31,23,6):(view&1)?RGB(18,23,19):paper;
+            Uint16 oldColor=(oldB&1)?RGB(31,9,6):(oldA&1)?RGB(9,29,21):
+                (oldTarget&1)?RGB(31,23,6):(oldView&1)?RGB(18,23,19):paper;
+            if (radarFresh || color!=oldColor) hud[(170+y)*512+247+x]=color;
         }
     }
     radarFresh=0;

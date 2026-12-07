@@ -76,13 +76,22 @@ def habitat_project(x,y,camera,site):
     return ((x-cu+cv)&511)-40,((y-height(site,x,y)-((cu+cv-40)>>1)+24)&255)-24
 
 
-def fort_mechanisms(race,feet):
-    # livingFort's rotary fittings: the swept native region at each tier.
-    ax=((1,3,-1),(2,2,0),(3,2,1))[race]
-    ay=((-25,-27,-36),(-21,-25,-28),(-23,-27,-22))[race]
-    radius=((3,4,4),(3,4,5),(3,4,5))[race]
-    return [rect(x+ax[t],y+ay[t],-r-1,-(r//2)-2,r+2,r//2+3)
-            for t,((x,y),r) in enumerate(zip(feet,radius))]
+def fort_mechanisms(race, feet, mirrored=False):
+    """Return living fort mechanism bounds from the shipped crop directory."""
+    directory = (Path(__file__).resolve().parents[1] / 'assets/fort-motion.bin').read_bytes()[:72]
+    result = []
+    for tier, (x, y) in enumerate(feet):
+        _, crop_x, crop_y, width, height = struct.unpack_from('>IBBBB', directory, (race * 3 + tier) * 8)
+        if mirrored:
+            crop_x = 56 - crop_x - width
+        result.append(rect(x - 28 + crop_x, y - 44 + crop_y, 0, 0, width, height))
+    return result
+
+
+def fort_positions(camera, site):
+    from garrison_layout import pads
+    row=pads(site,0)
+    return [project(u,174-row[0]+u,camera,site) for u in row]
 
 
 def rect(x, y, left, top, right, bottom):
@@ -113,7 +122,8 @@ def biome(run, index, symbols):
     masks = {}
     site=33+index
     unit = project(*position(game, 0), camera,site)
-    forts=fort_mechanisms(index,[project(u,88,camera,site) for u in (42,23,7)])
+    feet=fort_positions(camera,site)
+    forts=fort_mechanisms(index,feet)
     masks['starting_unit'] = np.zeros((224, 320), dtype=bool)
     masks['fort_tier_2'] = np.zeros((224, 320), dtype=bool)
     mask_rect(masks['starting_unit'], rect(*unit, -25, -39, 26, 9), True)
@@ -134,8 +144,8 @@ def biome(run, index, symbols):
         mask_rect(masks['environment'],rect(x,y,-23,-29,24,12),True)
     for i in range(count):
         mask_rect(masks['environment'], rect(*project(*position(game, i), camera,site), -28, -42, 29, 12), False)
-    for u in (42, 23, 7):
-        mask_rect(masks['environment'], rect(*project(u, 88, camera,site), -30, -46, 30, 14), False)
+    for p in feet:
+        mask_rect(masks['environment'], rect(*p, -30, -46, 30, 14), False)
     results = {}
     for name, mask in masks.items():
         require(mask.any(), f'biome {index}: empty {name} measurement region')

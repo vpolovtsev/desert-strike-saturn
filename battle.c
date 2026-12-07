@@ -1,6 +1,7 @@
 #include "battle.h"
 #include "tactics.h"
 #include <string.h>
+#include "garrison_pads.inc"
 Match game;
 unsigned char pursuing[2][MAX_UNITS];
 char *factions[] = {"Meridian Union", "Aurelian Court", "Marrow Choir"};
@@ -126,7 +127,7 @@ int terrainAt(int locale, Point p) {
 }
 const Point heading[8] = {{8, 0}, {6, 6}, {0, 8}, {-6, 6}, {-8, 0}, {-6, -6}, {0, -8}, {6, -6}};
 Point cell(int side, int c, int r) {
-    Point p = {54 + c * 16, 16 + r * 16};
+    Point p = {(game.mission == -2 ? 54 : 80) + c * 16, 16 + r * 16};
     if (side)
         p.u = LENGTH - p.u;
     return p;
@@ -135,11 +136,23 @@ Point relaySite(int locale) {
     Point p = {300, (game.mission == -2 ? 16 : 64) + 24 * locale};
     return p;
 }
+/* Expeditions retain their original narrow-field geometry. */
 Point building(int side, int tier) {
-    Point p = {tier == 0 ? 42 : tier == 1 ? 23 : 7,
-               (game.mission == -2 ? WIDTH : FIELD_WIDTH) / 2};
-    if (side)
-        p.u = LENGTH - p.u;
+    Point p;
+    if (game.mission == -2) {
+        p.u = tier == 0 ? 42 : tier == 1 ? 23 : 7;
+        p.v = WIDTH / 2;
+        if (side) p.u = LENGTH - p.u;
+    } else {
+        int site = game.mission < 0 ? 24 + game.locale : game.race[0] * 8 + game.mission;
+        const unsigned char *row = garrisonPads[site][side];
+        p.u = row[tier];
+        p.v = 174 - row[0] + p.u;
+        if (side) {
+            p.u = LENGTH - p.u;
+            p.v = FIELD_WIDTH - p.v;
+        }
+    }
     return p;
 }
 static int sq(Point a, Point b) {
@@ -199,8 +212,12 @@ static Point slotCenter(int s, const Slot *slot) {
 static int clamp(int n, int lo, int hi) {
     return n < lo ? lo : n > hi ? hi : n;
 }
-void migrateFormation(void) {
-    for (int i = 0; i < MAX_UNITS; i++) game.orderU[i] = game.orderV[i] = 0;
+void restoreFormation(int oldGrid) {
+    /* Current-grid checkpoints already contain live positions and orders.
+       In planning, roster cells are authoritative even on an older pressing. */
+    if (!oldGrid && (game.fighting || game.mission==-2 || outcome())) return;
+    if (oldGrid)
+        for (int i = 0; i < MAX_UNITS; i++) game.orderU[i] = game.orderV[i] = 0;
     for (int s = 0; s < 2; s++) {
         if (game.fighting) {
             /* Translate an encounter as a whole. Scaling the fronts according
@@ -215,8 +232,10 @@ void migrateFormation(void) {
         int body = 0;
         for (int i = 0; i < game.slots[s]; i++) {
             Slot *slot = &game.roster[s][i];
-            slot->column *= 2;
-            slot->row *= 2;
+            if (oldGrid) {
+                slot->column *= 2;
+                slot->row *= 2;
+            }
             if (game.fighting) continue;
             Point now = slotCenter(s, slot);
             int copies = game.race[s] == 2 && slot->kind == 0 ? 2 : 1;
@@ -539,6 +558,10 @@ static void hitUnit(int s,int i,int target,int *damage,int gap) {
         }
     }
 }
+static int targetTier(int side) {
+    return game.fort[side][0].hp > 0 ? 0 : game.fort[side][1].hp > 0 ? 1 : 2;
+}
+
 /* Resolve damage after targeting so a simultaneous volley is fair to both sides. */
 void battle(void) {
     int damage[2][MAX_UNITS] = {{0}}, siege[2][3] = {{0}}, alive = 0;
@@ -546,11 +569,14 @@ void battle(void) {
     Point next[2][MAX_UNITS];
     int nearest[2][MAX_UNITS], distance[2][MAX_UNITS];
     Point hull[2][MAX_UNITS];
-    int presence[2] = {0, 0}, paceReady[5];
+    int presence[2] = {0, 0}, paceReady[5], tier[2];
     if (!game.fighting || outcome()) {
         game.fighting = 0;
         return;
     }
+    tier[0] = targetTier(0);
+    tier[1] = targetTier(1);
+    int overtime=game.mission==-1 && game.wave>=12;
     game.tick++;
     for (int p = 1; p <= 4; p++) paceReady[p] = !(game.tick % p);
     Point relay = relaySite(game.locale);
@@ -591,9 +617,7 @@ void battle(void) {
     if (game.noticeTime)
         game.noticeTime--;
     for (int s = 0; s < 2; s++) {
-        int enemy = 1 - s, tier = game.fort[enemy][0].hp > 0   ? 0
-                                  : game.fort[enemy][1].hp > 0 ? 1
-                                                               : 2;
+        int enemy = 1 - s;
         for (int t = 0; t < 2; t++) {
             Defense *d = &game.fort[s][t];
             if (d->flash)
@@ -636,11 +660,14 @@ void battle(void) {
             }
             if (v->flash)
                 v->flash--;
-            if (race == 2 && k == 1 && !(game.tick % 65) &&
+            /* A late skirmish can otherwise heal the same front forever.
+               Reserves refresh on deployment; guns keep firing when dry. */
+            int supplies=!overtime || v->volleys<32;
+            if (supplies && race == 2 && k == 1 && !(game.tick % 65) &&
                 v->hp < fleetRatings(s, k, v->variant).hull)
                 v->hp++;
             int j = nearest[s][i];
-            Point goal = j < 0 ? building(enemy, tier) : game.field[enemy][j].position;
+            Point goal = j < 0 ? building(enemy, tier[enemy]) : game.field[enemy][j].position;
             int gap=j>=0?distance[s][i]:hullGap(v->position,goal,hull[s][i]);
             int inRange=gap<=range*range;
             Point movement = goal;
@@ -662,7 +689,7 @@ void battle(void) {
                 v->flash = 6;
                 v->cooldown = fleetCycle(race, k, v->variant, game.tech[s][1]);
                 v->volleys++;
-                if (k == 3) {
+                if (k == 3 && supplies) {
                     int best = -1, missing = 0;
                     int radius = race == 0 ? 24 : race == 1 ? 20 : 30;
                     for (int a = 0; a < game.count[s]; a++) {
@@ -688,7 +715,7 @@ void battle(void) {
                         bonus += (v->volleys < 4 ? v->volleys : 4) + 2 * v->variant;
                     if (race == 2 && k == 4 && v->volleys % 3 == 0)
                         bonus += 4 + 2 * v->variant;
-                    siege[enemy][tier] += currentShot(s,k,v->variant) + bonus;
+                    siege[enemy][tier[enemy]] += currentShot(s,k,v->variant) + bonus;
                     if (game.mission == 6) game.seals[s]++;
                     damage[s][i] += 90;
                 }
@@ -718,6 +745,11 @@ void battle(void) {
             v->hp -= hit;
             alive += v->hp > 0;
         }
+    }
+    if (!alive && overtime)
+        for (int s = 0; s < 2; s++)
+            siege[s][tier[s]] += 2;
+    for (int s = 0; s < 2; s++) {
         for (int t = 0; t < 2; t++) {
             Defense *d = &game.fort[s][t];
             if (d->hp <= 0)
@@ -736,14 +768,6 @@ void battle(void) {
     if (outcome())
         game.fighting = 0;
     else if (!alive) {
-        if (game.mission < 0 && game.wave >= 12) {
-            game.base[0] -= 2;
-            game.base[1] -= 2;
-            if (outcome()) {
-                game.fighting = 0;
-                return;
-            }
-        }
         game.fighting = 0;
         if (game.mission == 3 && game.wave == 3) {
             game.result = 1;

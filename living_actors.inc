@@ -14,7 +14,7 @@ static int livingScale(int value,int amplitude) {
 
 /* Cached once after fieldFurniture has installed its CLUTs. */
 static Uint16 livingUnitPigment[2][3][KINDS][2];
-static Uint16 livingElitePigment[3],livingFortPigment[3][3][2];
+static Uint16 livingElitePigment[3];
 static const unsigned char livingLift[3][KINDS]={
     {3,1,1,3,1}, {2,2,2,2,2}, {2,2,1,4,2}
 };
@@ -49,12 +49,6 @@ static void livingPrepare(void) {
             livingUnitPigment[0][race][k][variant]=
                 livingInk(unitPalette(race,k,variant),52);
             livingUnitPigment[1][race][k][variant]=livingInk(rival,52);
-        }
-        for (int tier=0;tier<3;tier++) {
-            const volatile Uint16 *p=(const volatile Uint16 *)
-                (SpriteVRAM+BASE_ART+(race*3+tier)*FORT_BYTES);
-            livingFortPigment[race][tier][0]=livingInk(p,36);
-            livingFortPigment[race][tier][1]=livingInk(p,65);
         }
     }
     ready=1;
@@ -145,45 +139,4 @@ static void livingUnit(const SPRITE *base,int race,int k,int side,int i,
     Point a={x,y},b={x+dx,y+dy},c1={x+dx,y+dy+thick},
           d={x,y+thick+1};
     quad(a,b,c1,d,livingBodyInk(base,race,k),depth-1);
-}
-
-/* Each mechanism sits on a feature of the authored 56x48 fort cel: turret
-   optic/coil and HQ aerial, Court suspended eye/lenses/sun, Choir head,
-   chimney and nest lantern. The side reflection is around the cel centre,
-   exactly like CTRL's horizontal flip, not around an arbitrary roof point. */
-static void livingFort(int race,int tier,int side,Point feet,unsigned frame,
-                       int depth,int flash) {
-    static const signed char anchorX[3][3]={{1,3,-1},{2,2,0},{3,2,1}};
-    static const signed char anchorY[3][3]={{-25,-27,-36},{-21,-25,-28},{-23,-27,-22}};
-    static const unsigned char radius[3][3]={{3,4,4},{3,4,5},{3,4,5}};
-    int mirror=side?-1:1;
-    int x=feet.u+mirror*anchorX[race][tier];
-    int y=feet.v+anchorY[race][tier];
-    unsigned phase=((frame+(unsigned)(tier*13+side*19+race*7))>>2)&31;
-    int cs=livingSin[(phase+8)&31];
-    int r=radius[race][tier];
-    Uint16 shade=livingFortPigment[race][tier][0];
-    Uint16 light=livingFortPigment[race][tier][1];
-    /* Four overlapping vanes around a central bearing. Project the rotating
-       disk as an ellipse; Choir's membrane opens and closes along its ribs.
-       The sixteen-position clock yields at least eight different spatial
-       configurations without changing the underlying fort pose. */
-    for (int j=0;j<4;j++) {
-        int a=(phase+j*8)&31,b=(a+6)&31;
-        int ax=livingScale(livingSin[(a+8)&31],r);
-        int ay=livingScale(livingSin[a],r);
-        int bx=livingScale(livingSin[(b+8)&31],r);
-        int by=livingScale(livingSin[b],r);
-        int inner=race==2 ? 1+livingScale(cs,1) : 2;
-        Point p={x+mirror*livingScale(ax,inner*4),y+livingScale(ay,inner*2)};
-        Point q={x+mirror*ax,y+ay/2};
-        Point t={x+mirror*bx,y+by/2};
-        Point u={x+mirror*livingScale(bx,inner*4),y+livingScale(by,inner*2)};
-        quad(p,q,t,u,(j&1)?light:shade,depth-1);
-    }
-    /* The flash briefly advances the bearing; it is not a persistent beam. */
-    int offset=flash ? mirror : 0;
-    Point a={x-1+offset,y-1},b={x+1+offset,y-1};
-    Point c={x+1+offset,y+1},d={x-1+offset,y+1};
-    quad(a,b,c,d,light,depth-2);
 }

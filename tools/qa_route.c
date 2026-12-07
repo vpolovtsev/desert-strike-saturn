@@ -31,7 +31,7 @@ static int recruitInput(int kind, int variant, int col, int row) {
     return game.credits[0] < before;
 }
 static int flyMission(int race,int mission) {
-        int c=1,r=2,selected=0,equipped=0,shown=0;
+        int c=2,r=4,selected=0,equipped=0,shown=0;
         if (!portOpen(race,mission)) return 0;
         operation(race, theaterFor(race, mission), defenderFor(race, mission), mission,
                   rosterKinds(race), rosterKits(race));
@@ -41,7 +41,7 @@ static int flyMission(int race,int mission) {
                 improve(0,3);
                 press("X");press("DOWN");press("DOWN");press("DOWN");press("A");press("B");
             }
-            for (int n = 0; n < CAPACITY; n++) {
+            for (int n = 0; n < COLUMNS * ROWS && game.slots[0] < CAPACITY; n++) {
                 int col = n % COLUMNS, row = n / COLUMNS;
                 if (!occupied(0, col, row)) {
                     int kind = mission == 4 ? 0 : race == 2 && mission == 2 ? n % 3 :

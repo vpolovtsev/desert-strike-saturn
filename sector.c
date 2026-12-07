@@ -750,6 +750,27 @@ static void launchCraft(int race,int x,int y,int scale,int yaw,int tilt,int powe
     if (power) launchPlume(&view,race,power,tick);
     drawHull(race,view,tick);
 }
+
+/* Totality: a real patrol crosses the painted canyon under the eclipse.
+   Race and direction change only out of frame; the prompt never moves. */
+void openingPatrol(unsigned tick) {
+    unsigned clock=tick+154, pass=clock>>9, u=clock&511;
+    int race=pass%3, x=(pass&1)?415-(int)u:(int)u-96;
+    for (int i=0;i<3;i++) {
+        int a=((int)(tick&1023)*8+i*2671)&8191;
+        int dx=shipSin(a+2048),dy=shipSin(a);
+        int sx=236+((36*dx+128)>>8), sy=66+((36*dy+128)>>8);
+        stroke(sx,sy,sx-(dy>>7),sy+(dx>>7),RGB(31,25,16),501);
+    }
+    if (x < -52 || x > 372) return;
+    int bank=shipSin((int)(tick&255)*32), rise=shipSin((int)u*16);
+    int y=122-(x>>5)+(rise>>6), yaw=(pass&1)?4224:96;
+    hullArtInit();
+    /* The rising near nacelle shows the bank from the ground, rather than
+       sliding a pre-rendered profile over the matte. */
+    launchCraft(race,x,y,212+(rise>>4),yaw+(bank>>1),48+(bank>>1),
+                12+(shipSin((int)(tick&31)*256)>>7),tick);
+}
 /* One world-space installation, not an enlargement of a fleet ship. All
    exterior surfaces sort in a band behind the departing courier. */
 static void clad(const View *v,int material,Vertex a,Vertex b,Vertex c,Vertex d) {

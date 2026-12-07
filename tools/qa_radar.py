@@ -37,60 +37,123 @@ def harness() -> str:
     return r'''#include <stdio.h>
 #include <stdlib.h>
 #include "battle.h"
+#include "tactics.h"
 typedef unsigned short Uint16;
 typedef unsigned int Uint32;
 #define RGB(r,g,b) ((Uint16)(0x8000 | (r) | ((g)<<5) | ((b)<<10)))
-extern Match game;
 int camera;
 static int radarFresh=1;
 static Uint16 screen[29][66];
 static unsigned long stores;
-static void radar_write(int x, int y, Uint16 color) { screen[y][x]=color; ++stores; }
+static void radar_write(int x, int y, Uint16 color) {
+    if (x<0 || x>=66 || y<0 || y>=29) { fprintf(stderr,"out of bounds: %d,%d\n",x,y); exit(2); }
+    if (!radarFresh && screen[y][x]==color) { fprintf(stderr,"unchanged write: %d,%d\n",x,y); exit(2); }
+    screen[y][x]=color; ++stores;
+}
+static int gateBlocked(const TacGate *g, int u, int v) {
+    return u>=g->u0 && u<=g->u1 &&
+        (g->split ? (v>=g->lo && v<=g->hi) : (v<g->lo || v>g->hi));
+}
 ''' + radar_source() + r'''
 static Uint16 oracle[29][66];
+static int inside(int x, int y, int px, int py, int size) {
+    return x>=px && x<px+size && y>=py && y<py+size;
+}
 static void reference(void) {
+    int expedition=game.mission==-2, length=expedition?TAC_LENGTH:LENGTH;
+    int left=(camera-82)*66/length, right=(camera+82)*66/length;
+    if (left<0) left=0;
+    if (right>=66) right=65;
     for (int y=0;y<29;y++) for (int x=0;x<66;x++) {
-        int color;
-        int a=0,b=0;
-        if (y>=12 && y<17) {
-            a=x>=1 && x<=3;
-            b=x>=62 && x<=64;
-        }
-        for (int s=0;s<2;s++) for (int i=0;i<game.count[s];i++) {
-            Vehicle *v=&game.field[s][i]; if (v->hp<=0) continue;
-            int px=v->position.u*64/LENGTH, py=v->position.v*27/WIDTH;
-            if(px<0)px=0; else if(px>64)px=64; if(py<0)py=0; else if(py>27)py=27;
-            if ((x==px || x==px+1) && (y==py || y==py+1)) {
-                if(s) b=1; else a=1;
+        int side[2]={0,0}, ground=0, target=0;
+        for (int s=0;s<2;s++) {
+            if (!expedition) for (int t=0;t<3;t++) {
+                Point p=building(s,t);
+                int size=t+1, px=p.u*(66-size)/LENGTH, py=p.v*(29-size)/FIELD_WIDTH;
+                if (px<0 || py<0 || px+size>66 || py+size>29) {
+                    fprintf(stderr,"building outside radar: %d,%d tier %d\n",px,py,t); exit(2);
+                }
+                if ((t<2 ? game.fort[s][t].hp>0 : game.base[s]>0) &&
+                    inside(x,y,px,py,size)) side[s]=1;
+            }
+            for (int i=0;i<game.count[s];i++) {
+                Vehicle *v=&game.field[s][i];
+                int u=v->position.u, lane=v->position.v, width=expedition?WIDTH:FIELD_WIDTH;
+                if (v->hp<=0) continue;
+                if (u<0) u=0; else if (u>length) u=length;
+                if (lane<0) lane=0; else if (lane>width) lane=width;
+                int px=(u*(expedition?3884:6991))>>16;
+                int py=(lane*(expedition?22119:10054))>>16;
+                if (inside(x,y,px,py,2)) side[s]=1;
             }
         }
-        int left=(camera-82)*66/LENGTH, right=(camera+82)*66/LENGTH;
-        if (left<0) left=0; if (right>=66) right=65;
-        int view=(x==left || x==right) ? 1 : x>left && x<right ? 2 : 0;
-        color=b ? RGB(31,9,6) : a ? RGB(9,29,21) :
-              view==1 ? RGB(18,23,19) : view==2 && (y==0 || y==28) ? RGB(18,23,19) :
-              ((x%8==0 || y%7==0)?RGB(4,10,10):RGB(2,7,7));
-        oracle[y][x]=(Uint16)color;
+        if (expedition) {
+            int u=x*1079/65, v=y*79/28;
+            const TacGate *g=tacGates[game.race[0]][tac.chapter];
+            ground=gateBlocked(&g[0],u,v) || gateBlocked(&g[1],u,v);
+            target=inside(x,y,tac.site.u*64/TAC_LENGTH,tac.site.v*26/WIDTH,3);
+        }
+        int view=x==left || x==right || (x>left && x<right && (y==0 || y==28));
+        oracle[y][x]=side[1] ? RGB(31,9,6) : side[0] ? RGB(9,29,21) :
+            target ? RGB(31,23,6) : view ? RGB(18,23,19) :
+            ground ? RGB(6,13,16) : (x%8==0 || y%7==0) ? RGB(4,10,10) : RGB(2,7,7);
     }
 }
-static void compare(void) { reference(); for(int y=0;y<29;y++)for(int x=0;x<66;x++)if(screen[y][x]!=oracle[y][x]){fprintf(stderr,"radar mismatch %d,%d got %u expected %u\n",x,y,screen[y][x],oracle[y][x]);exit(2);} }
-int main(void) {
-    newMatch(2,2);
-    game.wave=12; game.credits[0]=game.credits[1]=100;
-    for(int s=0;s<2;s++) for(int n=0;n<20;n++) {
-        int c=n%4,r=n/4;
-        if(!occupied(s,c,r)) recruit(s,c,r,0,(c+r)&1);
+static void compare(void) {
+    reference();
+    for (int y=0;y<29;y++) for (int x=0;x<66;x++) if (screen[y][x]!=oracle[y][x]) {
+        fprintf(stderr,"radar mismatch %d,%d got %u expected %u\n",x,y,screen[y][x],oracle[y][x]); exit(2);
     }
-    if(game.slots[0]!=20 || game.slots[1]!=20 || game.count[0]!=40 || game.count[1]!=40) return 4;
-    game.fighting=1; camera=300;
-    radar(); compare(); unsigned long fresh=stores, total=0, min=~0UL, max=0;
-    for(int frame=0;frame<420;frame++) {
-        if(frame) battle();
+}
+static void scan(void) { radar(); compare(); }
+int main(void) {
+    camera=300;
+    for (int race=0;race<3;race++) for (int mission=-1;mission<8;mission++)
+        for (int locale=0;locale<3;locale++) {
+            operation(race,locale,race,mission,KINDS,31);
+            scan();
+            for (int s=0;s<2;s++) for (int t=0;t<3;t++) {
+                Point p=building(s,t);
+                if (t==0 && p.v!=(s ? 2 : 174)) { fprintf(stderr,"sentry v=%d\n",p.v); return 3; }
+                if (t==0 && p.v*28/FIELD_WIDTH!=(s ? 0 : 27)) {
+                    fprintf(stderr,"sentry radar y out of range\n"); return 3;
+                }
+                game.count[s]=1;
+                game.field[s][0].position=p;
+                game.field[s][0].hp=1;
+                scan();
+                if (t<2) game.fort[s][t].hp=0; else game.base[s]=0;
+                scan();
+                game.count[s]=0;
+                scan();
+                if (t<2) game.fort[s][t].hp=1; else game.base[s]=1;
+                scan();
+            }
+        }
+    for (int race=0;race<3;race++) for (int chapter=0;chapter<3;chapter++) {
+        tacStart(race,chapter);
+        scan();
+        camera=700; scan(); camera=300;
+    }
+    newMatch(2,2);
+    game.fighting=1;
+    for (int s=0;s<2;s++) {
+        game.count[s]=MAX_UNITS;
+        for (int i=0;i<MAX_UNITS;i++) {
+            Vehicle *v=&game.field[s][i];
+            v->position.u=80+i*10; v->position.v=(i*17)%FIELD_WIDTH;
+            v->hp=10; v->kind=0;
+        }
+    }
+    radarFresh=1; unsigned long beforeFresh=stores; scan();
+    unsigned long fresh=stores-beforeFresh, total=0, min=~0UL, max=0;
+    for (int frame=0;frame<420;frame++) {
+        if (frame) battle();
         camera=300 + (frame%120<60 ? frame%60 : 59-frame%60)*2;
-        unsigned long before=stores; radar(); compare(); unsigned long writes=stores-before;
+        unsigned long before=stores; scan(); unsigned long writes=stores-before;
         if(writes<min)min=writes; if(writes>max)max=writes; total+=writes;
         if(frame==0 && writes!=0) { fprintf(stderr,"identical frame wrote %lu words\n",writes);return 5; }
-        if(frame==1) { before=stores; radar(); compare(); if(stores!=before)return 6; }
+        if(frame==1) { before=stores; scan(); if(stores!=before)return 6; }
     }
     printf("{\"frames\":420,\"radar_pixels\":1914,\"fresh_writes\":%lu,\"total_writes\":%lu,\"min_writes\":%lu,\"max_writes\":%lu,\"average_writes\":%.3f,\"naive_full_redraw_lower_bound\":%lu,\"note\":\"native host store counts; not hardware FPS\"}\n",fresh,total,min,max,(double)total/420,420UL*1914UL);
     return 0;
@@ -109,16 +172,17 @@ def vcvars() -> Path | None:
 
 
 def main() -> int:
-    OUT.mkdir(parents=True, exist_ok=True)
-    source = OUT / "qa_radar.c"
-    exe = OUT / "qa_radar.exe"
+    work=OUT/'radar-host'
+    work.mkdir(parents=True, exist_ok=True)
+    source = work / "qa_radar.c"
+    exe = work / "qa_radar.exe"
     source.write_text(harness(), encoding="utf-8")
     setup = vcvars()
-    command = OUT / "measure_radar.cmd"
+    command = work / "measure_radar.cmd"
     command.write_text('@echo off\n' + (f'call "{setup}" >nul || exit /b 1\n' if setup else '')
-                       + f'cl /nologo /O2 /std:c11 /I"{ROOT}" "{source}" "{ROOT/"battle.c"}" /Fe:"{exe}" || exit /b 1\n'
-                       + '"%~dp0qa_radar.exe" > "%~dp0radar-writes.json"\n',encoding="utf-8")
-    subprocess.run(["cmd.exe","/d","/c",str(command)],cwd=OUT,check=True)
+                       + f'cl /nologo /O2 /std:c11 /I"{ROOT}" "{source}" "{ROOT/"battle.c"}" "{ROOT/"tactics.c"}" /Fe:"{exe}" || exit /b 1\n'
+                       + f'"{exe}" > "{OUT/"radar-writes.json"}"\n',encoding="utf-8")
+    subprocess.run(["cmd.exe","/d","/c",str(command)],cwd=work,check=True)
     report=json.loads((OUT/"radar-writes.json").read_text())
     print(json.dumps(report,indent=2))
     return 0

@@ -1,4 +1,4 @@
-"""Bake the nine field installations. Each working pair and ruin share a camera and a CLUT."""
+"""Bake field forts and precomposited 32-phase motion patches."""
 from math import cos, sin, pi
 from pathlib import Path
 from struct import pack
@@ -9,7 +9,8 @@ from mesh_detail import egg, spindle, hoop
 from wing_art import render, quantize
 from cel_codec import encode
 
-OUT=Path(__file__).resolve().parents[1]/'build/candidates'
+ROOT_DIR=Path(__file__).resolve().parents[1]
+OUT=ROOT_DIR/'build/candidates'
 SIZE=(56,48); FRAME=56*48//2
 INK=(34,45,49); GUN=(70,91,92); PLATE=(160,182,173); BONE=(223,226,201)
 STRIPE=(245,132,45); BLUE=(37,139,149); MINT=(116,249,217)
@@ -30,7 +31,7 @@ def rail(s,a,b,r,c):s.beam(a,b,r,c,6)
 
 def segment(a,b,frac):return tuple(x+(y-x)*frac for x,y in zip(a,b))
 
-def union(t,p):
+def union(t,p,phase=None):
     s=Scene();w=(1.78,2.42,3.25)[t];d=w*.79
     case(s,0,0,.05,w,d,.22,INK,.48);case(s,0,0,.27,w*.96,d*.94,.14,GUN,.38)
     # Separate shock feet rather than the shared gray platform of the prototype.
@@ -54,12 +55,19 @@ def union(t,p):
         head.box((-.02,.395,1.27),(.77,.05,.20),BLUE);head.box((.16,.431,1.28),(.25,.024,.085),MINT)
         rail(head,(.33,-.13,1.23),(1.13,-.13,1.35),.11,GUN);rail(head,(.95,-.13,1.32),(1.18,-.13,1.36),.15,STRIPE)
         head.box((-.32,.02,1.65),(.34,.42,.15),INK);head.box((-.32,.02,1.74),(.32,.4,.045),BONE)
-        for verts,col,em in head.faces:s.face(rotated(verts,-13 if p else 8),col,em)
+        angle=(-13 if p else 8) if phase is None else 8+28*sin(phase)
+        for verts,col,em in head.faces:
+            shift=0 if phase is None else .08*(1-cos(phase))
+            s.face(rotated(verts,angle)+np.array((0,0,shift)),col,em)
     elif t==1:
         case(s,-.27,0,.39,1.55,1.33,.55,PLATE,.38);case(s,-.31,0,.92,1.48,1.31,.19,INK,.38)
         for i in range(4):s.box((-.75+i*.27,.68,.70),(.14,.08,.30),GUN)
         for j,y in enumerate((-.48,.48)):
-            reco=.22 if p==j else 0;a=(-.66-reco,y,1.23);b=(1.49-reco,y,1.83)
+            reco=(.22 if p==j else 0) if phase is None else .34*(1-cos(phase+j*pi))/2
+            # Alternate the two breeches; the muzzle lift trails the slide
+            # instead of retracing exactly the same line on the return stroke.
+            lift=0 if phase is None else .18*sin(phase+j*pi)
+            a=(-.66-reco,y,1.23);b=(1.49-reco,y,1.83+lift)
             rail(s,a,b,.15,INK);s.box((-.53,y,1.14),(.58,.46,.65),GUN)
             for k in (.25,.48,.71):rail(s,segment(a,b,k),segment(a,b,k+.10),.225,PLATE)
             rail(s,segment(a,b,.83),segment(a,b,.97),.21,STRIPE);rail(s,segment(a,b,.97),b,.15,GUN)
@@ -79,13 +87,22 @@ def union(t,p):
         case(s,.87,.04,1.24,.66,1.22,.05,GUN,.50)
         for y in (-.41,-.16,.09,.34):s.box((.87,y,1.31),(.46,.08,.04),PLATE)
         for x in (-.8,-.32,.16):s.box((x,.592,1.80),(.08,.07,.38),PLATE)
-        for x in (-1.26,-1.06,-.86):s.face([(x,-.79,1.35),(x,.29,1.35),(x-.36,.29,2.22),(x-.36,-.79,2.22)],GUN)
+        fold=0 if phase is None else .22*(1-cos(phase))/2
+        for x in (-1.26,-1.06,-.86):s.face([(x,-.79,1.35),(x,.29,1.35),(x-.36+fold,.29,2.22-fold*.6),(x-.36+fold,-.79,2.22-fold*.6)],GUN)
         s.beam((-.73,-.35,2.14),(-.73,-.35,2.77),.071,INK);z=2.68
-        rail(s,(-.73-(.49 if p else .22),-.35-(.1 if p else .40),z),(-.73+(.49 if p else .22),-.35+(.1 if p else .40),z),.10,STRIPE)
+        if phase is None:
+            rail(s,(-.73-(.49 if p else .22),-.35-(.1 if p else .40),z),(-.73+(.49 if p else .22),-.35+(.1 if p else .40),z),.10,STRIPE)
+        else:
+            a=.99+phase
+            rail(s,(-.73-.46*cos(a),-.35-.46*sin(a),z),(-.73+.46*cos(a),-.35+.46*sin(a),z),.10,STRIPE)
+            # A counterweighted tip distinguishes the two halves of a turn.
+            tip=(-.73+.45*cos(a),-.35+.45*sin(a),z)
+            head=(-.73+.59*cos(a),-.35+.59*sin(a),z+.09)
+            rail(s,tip,head,.107,BONE)
     return s
 
 
-def court(t,p):
+def court(t,p,phase=None):
     s=Scene();r=(.95,1.22,1.68)[t]
     spindle(s,(0,0,.05),(0,0,.28),r*.91,r,NIGHT,8);spindle(s,(0,0,.28),(0,0,.40),r,r*.94,GOLD,8)
     spindle(s,(0,0,.40),(0,0,.49),r*.95,r*.89,CINDER if p==2 else IVORY,8)
@@ -104,15 +121,19 @@ def court(t,p):
         for sg in (-1,1):
             a=(0,sg*.72,.45);b=(-.27,sg*.69,1.18);c=(-.43,sg*.27,1.77)
             spindle(s,a,b,.18,.12,IVORY);spindle(s,b,c,.135,.035,GOLD)
-        h=1.22+p*.19;egg(s,(.04,0,h),(.35,.33,.34),ENAMEL)
-        spindle(s,(.19,0,h),(.78,0,h+.09),.19,.05,GOLDHI);egg(s,(.27,.17,h+.08),(.17,.13,.19),ICE)
+        h=1.22+p*.19 if phase is None else 1.30+.16*sin(phase)
+        dx=0 if phase is None else .13*sin(phase+.5)
+        egg(s,(.04+dx,0,h),(.35,.33,.34),ENAMEL)
+        spindle(s,(.19+dx,0,h),(.78+dx,0,h+.09),.19,.05,GOLDHI);egg(s,(.27+dx,.17,h+.08),(.17,.13,.19),ICE)
     elif t==1:
         # Choir of lenses: twin open ribs carrying a suspended diagonal beam.
         for j,x in enumerate((-.61,.35)):
             z=1.54+.23*j;rad=.69-.10*j
-            hoop(s,(x,0,z),((0,1,0),(0,0,1)),rad,.115,GOLD if j else IVORY,n=12)
+            a=0 if phase is None else .28*sin(phase+j*pi/2)
+            hoop(s,(x,0,z),((sin(a),cos(a),0),(0,0,1)),rad,.115,GOLD if j else IVORY,n=12)
             for sg in (-1,1):spindle(s,(x,sg*.82,.46),(x,sg*(rad-.05),z),.20,.115,ENAMEL,7)
-        spindle(s,(-.79,0,1.52),(.86,0,1.80),.20,.075,GOLDHI);egg(s,(.39+.25*p,0,1.76),(.37,.22,.25),ICE,7)
+        dx=.25*p if phase is None else .22*sin(phase)
+        spindle(s,(-.79,0,1.52),(.86,0,1.80),.20,.075,GOLDHI);egg(s,(.39+dx,0,1.76),(.37,.22,.25),ICE,7)
     else:
         # A coronet of slender belfries leaves sky between each pier and the suspended sun.
         for i in range(5):
@@ -120,13 +141,17 @@ def court(t,p):
             spindle(s,(x,y,.44),(x*.83,y*.83,1.0),.30,.23,IVORY,7);spindle(s,(x*.83,y*.83,.97),(x*.93,y*.93,h),.24,.13,ENAMEL,6)
             spindle(s,(x*.93,y*.93,h-.14),(x*.92,y*.92,h+.45),.22,.015,GOLDHI,6)
             rail(s,(x*.96+.09,y*.96+.09,1.09),(x*.96+.08,y*.96+.08,h-.20),.046,GOLD)
-        spindle(s,(0,0,.48),(0,0,1.36),.44,.21,GOLD);egg(s,(0,0,1.92),(.57,.57,.66),ICE,10)
-        a=.24+.74*p;hoop(s,(0,0,1.92),((cos(a),sin(a),0),(0,0,1)),.93,.088,GOLDHI,n=16)
-        hoop(s,(0,0,1.84),((1,0,0),(0,1,0)),.86,.095,GOLD,n=12)
+        dx=0 if phase is None else .18*cos(phase)
+        dy=0 if phase is None else .18*sin(phase)
+        dz=0 if phase is None else .09*sin(phase)
+        spindle(s,(0,0,.48),(0,0,1.36),.44,.21,GOLD);egg(s,(dx,dy,1.92+dz),(.57,.57,.66),ICE,10)
+        a=.24+.74*p if phase is None else .24+.60*sin(phase)
+        hoop(s,(dx,dy,1.92+dz),((cos(a),sin(a),0),(0,0,1)),.93,.088,GOLDHI,n=16)
+        hoop(s,(dx,dy,1.84+dz),((1,0,0),(0,1,0)),.86,.095,GOLD,n=12)
     return s
 
 
-def choir(t,p):
+def choir(t,p,phase=None):
     s=Scene();r=(.84,1.12,1.48)[t];egg(s,(0,0,.27),(r,r*.82,.26),ROOT,11)
     for i in range(7):
         a=i*2*pi/7+.28;c,d=cos(a),sin(a)
@@ -142,12 +167,17 @@ def choir(t,p):
         egg(s,(-.17,0,.75),(.55,.42,.56),MEAT,10)
         for sg in (-1,1):
             spindle(s,(.17,sg*.54,.25),(-.06,sg*.39,1.03),.15,.16,IVOR);spindle(s,(-.06,sg*.39,1.0),(.28,sg*.22,1.33),.16,.02,CHITIN)
-        neck=(.23+.15*p,0,1.23+.13*p);spindle(s,(-.25,0,.84),neck,.29,.19,MEAT)
-        egg(s,neck,(.28,.24,.22),SAP,8);spindle(s,neck,(.92+.10*p,0,1.00+.27*p),.16,.017,IVOR)
+        flex=p if phase is None else .5+.5*sin(phase)
+        sway=0 if phase is None else .09*cos(phase)
+        neck=(.23+.15*flex+sway,0,1.23+.13*flex);spindle(s,(-.25,0,.84),neck,.29,.19,MEAT)
+        egg(s,neck,(.28,.24,.22),SAP,8);spindle(s,neck,(.92+.10*flex+sway,0,1.00+.27*flex),.16,.017,IVOR)
+        if phase is not None:
+            spindle(s,neck,(.85+.10*flex,0,.88+.12*flex),.10,.015,CHITIN)
     elif t==1:
         egg(s,(-.09,0,.65),(.82,.68,.49),CHITIN)
         for j,y in enumerate((-.44,.46)):
-            h=1.64+(.24 if j==p else 0);x=.30 if j else -.31
+            h=1.64+(.24 if j==p else 0) if phase is None else 1.64+.24*(1+sin(phase+j*2.1))/2
+            x=.30 if j else -.31
             spindle(s,(x-.30,y,.65),(x,y,h),.36,.23,MEAT);b=(x+.28,y,h+.18)
             spindle(s,(x,y,h-.13),b,.23,.34,IVOR,9);spindle(s,b,(b[0]+.012,y,b[2]+.02),.24,.24,ROOT,9)
             egg(s,(x+.12,y+.15,1.0),(.33,.23,.34),AMBER,8)
@@ -155,7 +185,8 @@ def choir(t,p):
     else:
         # Nest with a rib cage, recessed breathing lantern and a fluted crown.
         egg(s,(-.17,0,1.03),(1.09,.86,.97),MEAT,12)
-        egg(s,(.30,.27,1.35+.06*p),(.60,.48,.61+.09*p),SAP,10)
+        lift=p if phase is None else .5+.5*sin(phase)
+        egg(s,(.30,.27,1.35+.06*lift),(.60,.48,.61+.09*lift),SAP,10)
         for j in range(3):
             a=.05+j*.54;x,y=cos(a),sin(a)
             egg(s,(x*.93,y*.80,.80),(.22,.21,.24),AMBER,8)
@@ -164,7 +195,8 @@ def choir(t,p):
             a=.10+i*2*pi/7;c,d=cos(a),sin(a);z=1.56+.32*(c+d<0)
             b=(c*r*.71,d*r*.66,1.05);k=(c*r*.42-.14,d*r*.40,z+.40)
             spindle(s,(c*r,d*r*.81,.16),b,.11,.17,IVOR);spindle(s,b,k,.17,.12,CHITIN)
-            spindle(s,k,(c*r*.45-.24,d*r*.48,z+.86+.15*p),.15,.022,IVOR)
+            rib=lift if phase is None else .5+.5*sin(phase+i*.28)
+            spindle(s,k,(c*r*.45-.24,d*r*.48,z+.86+.15*rib),.15,.022,IVOR)
         egg(s,(-.23,-.11,2.0),(.48,.40,.37),MEAT,9)
     return s
 
@@ -175,13 +207,49 @@ def rgba(record,k):
     return Image.fromarray(np.uint8(np.stack(((c&31)*255//31,((c>>5)&31)*255//31,((c>>10)&31)*255//31,(ix!=0)*255),axis=-1)))
 
 def main():
-    OUT.mkdir(parents=True,exist_ok=True);records=[];sheet=Image.new('RGBA',(504,144),(39,46,53,255))
+    OUT.mkdir(parents=True,exist_ok=True)
+    records=[];directory=bytearray();motion=bytearray();previews=[]
+    sheet=Image.new('RGBA',(504,144),(39,46,53,255))
     for race,model in enumerate((union,court,choir)):
         for tier in range(3):
-            scenes=[model(tier,p) for p in range(3)];pts=np.concatenate([project(v) for sc in scenes for v,_,_ in sc.faces]);lo,hi=pts.min(axis=0),pts.max(axis=0)
+            # The original three poses define the shadow-compatible camera.
+            legacy=[model(tier,p) for p in range(3)]
+            pts=np.concatenate([project(v) for sc in legacy for v,_,_ in sc.faces]);lo,hi=pts.min(axis=0),pts.max(axis=0)
             w,h=((31,29),(40,34),(52,44))[tier];scale=min(w/(hi[0]-lo[0]),h/(hi[1]-lo[1]));offset=np.array([28-(lo[0]+hi[0])*scale/2,46-hi[1]*scale])
-            record=quantize([render(sc,0,(scale,offset),SIZE,organic=race==2) for sc in scenes]);records.append(record)
+            scenes=[model(tier,0,2*pi*k/32) for k in range(32)]
+            points=np.concatenate([project(v)*scale+offset for sc in scenes for v,_,_ in sc.faces])
+            if (points.min(axis=0)<0).any() or (points.max(axis=0)>=SIZE).any():
+                raise ValueError(f'fort {race}/{tier} motion clips the legacy camera')
+            frames=[render(sc,0,(scale,offset),SIZE,organic=race==2) for sc in scenes+[legacy[2]]]
+            packed=quantize(frames)
+            live=packed[32:32+32*FRAME];base=live[:FRAME];ruin=packed[32+32*FRAME:]
+            record=packed[:32]+base+base+ruin;records.append(record)
+            pixels=np.frombuffer(live,np.uint8).reshape(32,48,28)
+            changed=np.any(pixels!=pixels[0],axis=0)
+            ys,xs=np.where(changed)
+            if not len(xs):raise ValueError(f'fort {race}/{tier} has no motion')
+            x=(int(xs.min())*2//8)*8;right=min(56,((int(xs.max())*2+2+7)//8)*8)
+            y=int(ys.min());bottom=int(ys.max())+1
+            crop=pixels[:,y:bottom,x//2:right//2].tobytes()
+            directory.extend(pack('>IBBBB',72+len(motion),x,y,right-x,bottom-y))
+            motion.extend(crop)
+            previews.append([rgba(packed,k) for k in range(32)])
             for pose in range(3):sheet.alpha_composite(rgba(record,pose),((tier*3+pose)*56,race*48))
-    blocks=[encode(r) for r in records];(OUT/'field-forts.raw').write_bytes(b''.join(records));(OUT/'field-forts.lz').write_bytes(b''.join(pack('>H',len(b))+b for b in blocks));sheet.save(OUT/'field-forts.png')
+            print(f'fort {race}/{tier}: crop {x},{y} {right-x}x{bottom-y}; {len(set(live[k*FRAME:(k+1)*FRAME] for k in range(32)))} distinct frames',flush=True)
+    if len(directory)+len(motion)>196608:raise ValueError('motion bank exceeds 196608 bytes')
+    blocks=[encode(r) for r in records]
+    compressed=b''.join(pack('>H',len(b))+b for b in blocks)
+    (ROOT_DIR/'assets/field-forts.lz').write_bytes(compressed)
+    (ROOT_DIR/'assets/fort-motion.bin').write_bytes(directory+motion)
+    (OUT/'field-forts.raw').write_bytes(b''.join(records))
+    (OUT/'field-forts.lz').write_bytes(compressed)
+    sheet.save(OUT/'field-forts.png')
+    animation=[]
+    for k in range(32):
+        image=Image.new('RGBA',(168,144),(39,46,53,255))
+        for i,poses in enumerate(previews):image.alpha_composite(poses[k],((i%3)*56,(i//3)*48))
+        animation.append(image.convert('RGB'))
+    animation[0].save(OUT/'fort-motion.gif',save_all=True,append_images=animation[1:],duration=80,loop=0)
+    print(f'field forts: {len(compressed)} compressed bytes; motion: {len(directory)+len(motion)} bytes')
 
 if __name__=='__main__':main()

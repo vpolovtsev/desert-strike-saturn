@@ -13,6 +13,8 @@ char *saveLog(void);
 void loadLog(void);
 
 enum Screen { TITLE, FLEET, CHART, BRIDGE, FLIGHT, LANDING, BRIEF, CINEMA, FIELD, LOADOUT, COMMAND, WORKS, RESULT, EXPEDITION };
+/* Shoulder stops frame the full defensive column between the two HUD bands. */
+enum { HOME_VIEW=78, RIVAL_VIEW=506, BASE_VIEW_V=80 };
 static enum Screen screen;
 static int race, locale, choice, skirmish, column, row, kind, destination, shoulderFrames;
 static int node, dock, travel, variant, moving = -1, dirtyLog;
@@ -22,7 +24,7 @@ static int armoryView, dossierDirty;
 static int reveal;
 static const char *message = "";
 static unsigned frame,registryStart,heldFrame;
-static int follow,panSpeed;
+static int follow,panSpeed,inspectBase;
 static int selected,wing,attached;
 static Point cursor;
 static int bound(int v,int low,int high) { return v<low?low:v>high?high:v; }
@@ -98,8 +100,9 @@ static void enterField(void) {
     if (game.fighting && skirmish && selected>=0 && game.orderU[selected]) {
         cursor=(Point){game.orderU[selected]-1,game.orderV[selected]}; attached=0;
     }
-    camera=destination=game.fighting?(skirmish?cursor.u:LENGTH/2):90;
-    cameraV=game.fighting && skirmish?cursor.v:FIELD_WIDTH/2;
+    inspectBase=!game.fighting;
+    camera=destination=game.fighting?(skirmish?cursor.u:LENGTH/2):HOME_VIEW;
+    cameraV=game.fighting?(skirmish?cursor.v:FIELD_WIDTH/2):BASE_VIEW_V;
     panSpeed=shoulderFrames=0;
     follow=game.fighting;
     landscape(game.mission>=0 ? race*PORTS+game.mission : 33+locale,locale);
@@ -130,8 +133,11 @@ static void cameraInput(Uint16 down, Uint16 press) {
         follow=0; left=right=0;press=0;
     } else if (!game.fighting) {
         Point p=cell(0,column,row);
-        cameraV+=bound(p.v-cameraV,-4,4);
-        if (down&(PER_DGT_KL|PER_DGT_KR|PER_DGT_KU|PER_DGT_KD|PER_DGT_TA)) destination=p.u;
+        if (down&(PER_DGT_KL|PER_DGT_KR|PER_DGT_KU|PER_DGT_KD|PER_DGT_TA)) {
+            destination=p.u; inspectBase=0;
+        }
+        if (left || right) inspectBase=1;
+        cameraV+=bound((inspectBase?BASE_VIEW_V:p.v)-cameraV,-4,4);
     } else {
         int sum=0,n=0;
         for (int s=0;s<2;s++) for (int i=0;i<game.count[s];i++) {
@@ -152,19 +158,16 @@ static void cameraInput(Uint16 down, Uint16 press) {
             destination = front[0] < 0        ? front[1]
                           : front[1] > LENGTH ? front[0]
                                               : (front[0] + front[1]) / 2;
-            if (destination < 85)
-                destination = 85;
-            if (destination > LENGTH - 85)
-                destination = LENGTH - 85;
+            destination=bound(destination,HOME_VIEW,RIVAL_VIEW);
         }
     }
     if (press & PER_DGT_TL)
-        destination = camera > 322 ? 300 : 85;
+        destination = camera > 322 ? 300 : HOME_VIEW;
     if (press & PER_DGT_TR)
-        destination = camera < 278 ? 300 : LENGTH - 85;
+        destination = camera < 278 ? 300 : RIVAL_VIEW;
     if (left || right) {
         if (++shoulderFrames > 14)
-            destination = left ? 85 : LENGTH - 85;
+            destination = left ? HOME_VIEW : RIVAL_VIEW;
     } else
         shoulderFrames = 0;
     int d=destination-camera;
@@ -223,7 +226,7 @@ static void beginLanding(void) {
               rosterKinds(race),rosterKits(race) | (rank>=3?ACE_LICENSE:0));
     if (rank>=1) game.credits[0]+=2;
     if (rank>=2) game.income[0]++;
-    camera=30; cameraV=FIELD_WIDTH/2;
+    camera=30; cameraV=BASE_VIEW_V;
     landscape(race*PORTS+node,theaterFor(race,node));
     travel=0;
     change(LANDING);
@@ -314,11 +317,11 @@ static void control(Uint16 down, Uint16 press) {
         if (++travel >= FLIGHT_FRAMES || (press & PER_DGT_ST)) beginLanding();
     } else if (screen == LANDING) {
         if (++travel>=LANDING_FRAMES || (press & PER_DGT_ST)) {
-            camera=90;
+            camera=HOME_VIEW;
             briefing();
         } else {
             int left=LANDING_FRAMES-travel;
-            camera=90-60*left*left/(LANDING_FRAMES*LANDING_FRAMES);
+            camera=HOME_VIEW-(HOME_VIEW-30)*left*left/(LANDING_FRAMES*LANDING_FRAMES);
         }
     } else if (screen == BRIEF) {
         if (reveal) {
@@ -369,7 +372,7 @@ static void control(Uint16 down, Uint16 press) {
                     }
                 } else {
                     clearText();
-                    destination = 85;
+                    destination=HOME_VIEW; inspectBase=1;
                     message = "Wave complete / income received";
                 }
             }
@@ -506,8 +509,13 @@ static void hud(void) {
     left(98,7,34,UI_LABEL,"WAVE");         uiNumber(130,7,19,game.wave,UI_VALUE);
     left(163,7,27,UI_LABEL,"REQ");         uiNumber(187,7,22,game.credits[0],UI_VALUE);
     left(226,7,58,UI_LABEL,"ENEMY CORE");  uiNumber(287,7,24,game.base[1],UI_VALUE);
-    meter(9,19,72,game.base[0],24,RGB(7,28,23));
-    meter(226,19,85,game.base[1],game.mission==BLACK_IRIS?48:24,RGB(31,9,8));
+    /* Read inward from the field: sentry pip, battery pip, then core hull. */
+    meter(9,19,55,game.base[0],24,RGB(7,28,23));
+    meter(67,19,8,game.fort[0][1].hp>0,1,RGB(14,25,24));
+    meter(78,19,4,game.fort[0][0].hp>0,1,RGB(22,30,26));
+    meter(226,19,4,game.fort[1][0].hp>0,1,RGB(31,24,14));
+    meter(233,19,8,game.fort[1][1].hp>0,1,RGB(31,17,10));
+    meter(244,19,67,game.base[1],game.mission==BLACK_IRIS?48:24,RGB(31,9,8));
     const Slot *held=moving<0?0:slotAt(0,moving%COLUMNS,moving/COLUMNS);
     int k=held?held->kind:kind, alt=held?held->variant:variant;
     if (live && skirmish && selected>=0) {k=game.field[0][selected].kind; alt=game.field[0][selected].variant;}
@@ -516,12 +524,12 @@ static void hud(void) {
     if (live && skirmish) {
         left(51,180,188,UI_BODY,wing?"Flight selected / formation orders":
              selected>=0 && game.orderU[selected]?"Unit posted / defend waypoint":"Unit selected / free pursuit");
-        left(51,194,188,UI_HINT,"D-pad aim   Z track   Y pause");
+        left(51,194,188,UI_HINT,game.wave>=12?"Overtime: 32 repair volleys per hull":"D-pad aim   Z track   Y pause");
     } else if (live) {
         int warn=game.mission==BLACK_IRIS && game.tick%PULSE_PERIOD>=PULSE_PERIOD-PULSE_WARNING;
         left(51,180,188,warn?UI_ALERT:UI_BODY,warn?"Danger: pulse grid armed":
              game.relayOwner==0?"Uplink secured: ally +2":game.relayOwner==1?"Uplink secured: foe +2":
-             game.relayCharge?"Uplink acquiring signal":skirmish && game.wave>=12?"Overtime: both cores draining":"Uplink unclaimed");
+             game.relayCharge?"Uplink acquiring signal":"Uplink unclaimed");
         int value=game.noticeTime?game.noticeValue:game.seals[0];
         const char *status=game.noticeTime?(game.noticeWinner?
             (game.noticeTier?"Battery lost / foe bounty":"Sentry lost / foe bounty"):
@@ -588,11 +596,12 @@ static void transmission(void) {
         static const char *const guide[]={
             "D-pad selects a deployment cell. A hires a unit.",
             "B changes chassis. Z picks up, moves or swaps.",
-            "Start launches. All purchased units return next wave.",
+            "Start launches. Units return next wave.",
+            "Breach in order: sentry, battery, then core.",
             "X opens Base Works for defenses and fleet upgrades.",
             "C opens the armory for specialists and refits.",
             "Hold the midfield relay alone for 2 requisition."};
-        for (int i=0;i<6;i++) left(24,54+i*17,272,UI_BODY,guide[i]);
+        for (int i=0;i<7;i++) left(24,52+i*15,272,UI_BODY,guide[i]);
         left(24,163,272,UI_LABEL,terrainNote[t]);
         actions(194,"C / Briefing","A / Deploy","X / Mute");
     } else {
@@ -782,8 +791,8 @@ static void draw(void) {
     switch (screen) {
     case EXPEDITION: expeditionDraw(frame); break;
     case TITLE:
-        box(53,194,214,26);
-        uiCaption(57,194,206,26,UI_TITLE,"Black Iris / Press Start");break;
+        openingPatrol(frame);
+        cockpitKey(105,191,110,22,"Press Start");break;
     case FLEET: registry();break;
     case BRIDGE: bridgeDeck();break;
     case CHART: case FLIGHT: navigation();break;
@@ -832,7 +841,7 @@ int main(void) {
     slInitSystem(TV_320x224, 0, 1);
     slBack1ColSet((void *)0x25e7fffe, RGB(2, 3, 5));
     if (!terrainStoreInit()) {
-        slPrint("TERRAIN.BIN READ ERROR",slLocate(2,10));
+        slPrint("FIELD DATA READ ERROR",slLocate(2,10));
         slPrint("CHECK DISC AND RESTART",slLocate(2,12));
         for (;;) slSynch();
     }

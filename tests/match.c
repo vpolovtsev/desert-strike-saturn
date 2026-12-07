@@ -10,6 +10,10 @@ static void tickWave(void) {
     game.fighting = 1;
     for (int i = 0; i < 8000 && game.fighting; i++)
         battle();
+    if (game.fighting)
+        fprintf(stderr,"Wave timeout: race %d/%d mission %d wave %d tick %u forts %d/%d:%d/%d counts %d/%d\n",
+            game.race[0],game.race[1],game.mission,game.wave,game.tick,
+            game.fort[0][0].hp,game.fort[0][1].hp,game.fort[1][0].hp,game.fort[1][1].hp,game.count[0],game.count[1]);
     assert(!game.fighting);
 }
 static void economy(void) {
@@ -26,6 +30,43 @@ static void economy(void) {
     game.count[0] = game.count[1] = 0;
     tickWave();
     assert(game.wave == 2 && game.credits[0] == before + 8);
+}
+static void structureLayout(void) {
+    static const int legacyU[3] = {42, 23, 7};
+    for (int site = 0; site < 27; site++) {
+        if (site < 24)
+            operation(site / 8, 0, 0, site % 8, KINDS, 31);
+        else
+            newMatch(0, site - 24);
+        for (int side = 0; side < 2; side++) {
+            Point prev = {0, 0};
+            for (int t = 0; t < 3; t++) {
+                Point p = building(side, t);
+                int radius = t == 2 ? 11 : 6;
+                int u = side ? LENGTH - p.u : p.u;
+                int v = side ? FIELD_WIDTH - p.v : p.v;
+                assert(p.u >= 0 && p.u <= LENGTH);
+                assert(p.v >= 0 && p.v <= FIELD_WIDTH);
+                assert(u + radius <= 72 || v - radius >= 168 || v + radius <= 8);
+                if (t == 0)
+                    assert(v - radius >= 168);
+                else {
+                    assert(u < prev.u && u + v < prev.u + prev.v);
+                    assert(u - v == prev.u - prev.v);
+                    assert(u + radius <= 72);
+                }
+                prev = (Point){u, v};
+            }
+            assert(cell(side, 0, 0).u == (side ? LENGTH - 80 : 80));
+        }
+    }
+    game.mission = -2;
+    for (int t = 0; t < 3; t++) {
+        Point a = building(0, t), b = building(1, t);
+        assert(a.u == legacyU[t] && a.v == WIDTH / 2);
+        assert(b.u == LENGTH - a.u && b.v == a.v);
+    }
+    assert(cell(0, 0, 0).u == 54 && cell(1, 0, 0).u == LENGTH - 54);
 }
 static void structures(void) {
     for (int owner = 0; owner < 2; owner++) {
@@ -59,6 +100,46 @@ static void structures(void) {
             } else
                 assert(game.base[owner] <= 0 && !game.fighting);
         }
+    }
+}
+
+static void breachOrder(void) {
+    for (int owner = 0; owner < 2; owner++) {
+        int attacker = 1 - owner;
+        newMatch(0, 0);
+        game.count[owner] = 0;
+        game.count[attacker] = 2;
+        for (int i = 0; i < 2; i++) {
+            Vehicle *v = &game.field[attacker][i];
+            memset(v, 0, sizeof *v);
+            v->kind = 4;
+            v->hp = 100;
+            v->position = building(owner, i ? 0 : 2);
+        }
+        game.fort[owner][0].hp = 1;
+        game.fighting = 1;
+        if (!attacker) fieldOrder(0, building(owner, 2));
+        Match saved = game;
+        battle();
+        Match after = game;
+        assert(game.fort[owner][0].hp <= 0);
+        assert(game.fort[owner][1].hp == 15 && game.base[owner] == 24);
+        assert(game.field[attacker][0].volleys == 0);
+        game = saved;
+        battle();
+        assert(!memcmp(&game, &after, sizeof game));
+
+        Vehicle *v = &game.field[attacker][0];
+        v->position = building(owner, 1);
+        v->cooldown = 0;
+        game.fort[owner][1].hp = 1;
+        battle();
+        assert(game.fort[owner][1].hp <= 0 && game.base[owner] == 24);
+        v->position = building(owner, 2);
+        v->hp = 100;
+        v->cooldown = 0;
+        battle();
+        assert(game.base[owner] < 24);
     }
 }
 static unsigned rng = 1;
@@ -284,17 +365,66 @@ static void relay(void) {
 }
 static void overtime(void) {
     newMatch(0, 0);
+    /* Isolate siege wear from the rival's purchasable post-wave repairs. */
+    game.fort[1][0].level=workLimit(0);
+    game.fort[1][1].level=workLimit(1);
     game.wave = 11;
     game.base[0] = game.base[1] = 4;
     game.count[0] = game.count[1] = 0;
     tickWave();
     assert(game.wave == 12 && game.base[0] == 4 && game.base[1] == 4);
+    assert(game.fort[0][0].hp == 11 && game.fort[1][0].hp == 11);
+    game.fort[0][0].hp = game.fort[1][0].hp = 1;
+    game.count[0] = game.count[1] = 0;
+    game.fighting = 1;
+    int credits = game.credits[0];
+    Match saved = game;
+    battle();
+    Match after = game;
+    assert(game.wave == 13 && game.base[0] == 4 && game.base[1] == 4);
+    assert(game.fort[0][0].hp <= 0 && game.fort[1][0].hp <= 0);
+    assert(game.fort[0][1].hp == 15 && game.fort[1][1].hp == 15);
+    assert(game.credits[0] == credits + (2+2*workLimit(0)) + 6);
+    game = saved; battle();
+    assert(!memcmp(&game, &after, sizeof game));
+    game.fort[0][1].hp = game.fort[1][1].hp = 1;
+    game.count[0] = game.count[1] = 0;
+    credits = game.credits[0];
+    tickWave();
+    assert(game.fort[0][1].hp <= 0 && game.fort[1][1].hp <= 0);
+    assert(game.base[0] == 4 && game.base[1] == 4);
+    assert(game.credits[0] == credits + (4+2*workLimit(1)) + 6);
     game.count[0] = game.count[1] = 0;
     tickWave();
-    assert(game.wave == 13 && game.base[0] == 2 && game.base[1] == 2);
+    assert(game.base[0] == 2 && game.base[1] == 2);
     game.count[0] = game.count[1] = 0;
     tickWave();
     assert(outcome() == 2 && game.base[0] == 0 && game.base[1] == 0);
+    /* The last volley and pressure share the tier selected before either hits. */
+    newMatch(0, 0);
+    game.wave = 12;
+    game.count[0] = 1;
+    game.count[1] = 0;
+    Vehicle *v = &game.field[0][0];
+    memset(v, 0, sizeof *v);
+    v->kind = 4;
+    v->hp = 10;
+    v->position = building(1, 0);
+    game.fort[1][0].hp = 1;
+    game.fighting = 1;
+    credits = game.credits[0];
+    battle();
+    assert(game.fort[1][0].hp <= 0 && game.fort[1][1].hp == 15);
+    assert(game.fort[0][0].hp == 9 && game.base[0] == 24 && game.base[1] == 24);
+    assert(game.credits[0] == credits + 4 + 6);
+    for (int mission = -2; mission <= 3; mission += 5) {
+        operation(0, 0, 0, mission, KINDS, 31);
+        game.wave = 12;
+        game.count[0] = game.count[1] = 0;
+        tickWave();
+        assert(game.fort[0][0].hp == 11 && game.fort[1][0].hp == 11);
+        assert(game.base[0] == 24 && game.base[1] == 24);
+    }
 }
 static void denseFullSkirmish(void) {
     for (int race = 0; race < 3; race++) {
@@ -329,7 +459,10 @@ static void fullOperations(void) {
             operation(race, theaterFor(race, mission), defenderFor(race, mission),
                       mission, rosterKinds(race), rosterKits(race));
             for (int wave = 0; wave < 48 && !outcome(); wave++) {
-                if (race == 2 && mission == 7 && game.tech[0][0] < 2)
+                /* On the direct Court route buy Hull Mesh before the flagship;
+                   no specialist licenses or optional victories are required. */
+                if (mission == BLACK_IRIS && ((race == 2 && game.tech[0][0] < 2) ||
+                    (race == 1 && !game.kits && !game.tech[0][0])))
                     improve(0, 3);
                 for (int n=0;n<COLUMNS*ROWS && game.slots[0]<CAPACITY;n++) {
                     int c = n % COLUMNS, r = n / COLUMNS;
@@ -647,7 +780,7 @@ static void fieldCommand(void) {
         game.field[0][i].hp = 7;
     }
     game.tick = 123;
-    migrateFormation();
+    restoreFormation(1);
     assert(game.slots[0] == 20 && game.tick == 123);
     for (int i = 0; i < 20; i++) {
         Slot *p = &game.roster[0][i];
@@ -655,6 +788,20 @@ static void fieldCommand(void) {
         assert(slotAt(0, p->column + 1, p->row + 1) == p);
         assert(game.field[0][i].hp == 7);
     }
+    /* A planning v4 from the earlier apron keeps its purchases and lines
+       up with the new bays. A live v4 must never be snapped to those bays. */
+    newMatch(2,2);
+    Match aligned=game;
+    for (int s=0;s<2;s++) for (int i=0;i<game.count[s];i++) {
+        game.field[s][i].position.u+=s?26:-26;
+        game.field[s][i].aim=game.field[s][i].position;
+    }
+    restoreFormation(0);
+    assert(!memcmp(&game,&aligned,sizeof game));
+    game.fighting=1; game.field[0][0].position=(Point){345,49};
+    fieldOrder(0,(Point){410,56}); aligned=game;
+    restoreFormation(0);
+    assert(!memcmp(&game,&aligned,sizeof game));
 }
 
 static void contactScreen(void) {
@@ -702,7 +849,9 @@ int main(void) {
     denseFullSkirmish();
     fullOperations();
     economy();
+    structureLayout();
     structures();
+    breachOrder();
     for (int a = 0; a < 3; a++)
         for (int b = a + 1; b < 3; b++) {
             int score[3] = {0};

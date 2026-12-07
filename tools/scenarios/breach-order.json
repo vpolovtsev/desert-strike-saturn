@@ -1,0 +1,16 @@
+[
+ {"wait_ms":17200,"key":"START"}, {"wait_ms":1250,"key":"C"},
+ {"wait_ms":250,"state":"breach-01","capture":"breach-01"},
+ {"wait_ms":350,"state":"breach-02","capture":"breach-02"},
+ {"wait_ms":350,"state":"breach-03","capture":"breach-03"},
+ {"wait_ms":350,"state":"breach-04","capture":"breach-04"},
+ {"wait_ms":350,"state":"breach-05","capture":"breach-05"},
+ {"wait_ms":350,"state":"breach-06","capture":"breach-06"},
+ {"wait_ms":350,"state":"breach-07","capture":"breach-07"},
+ {"wait_ms":350,"state":"breach-08","capture":"breach-08"},
+ {"wait_ms":350,"state":"breach-09","capture":"breach-09"},
+ {"wait_ms":350,"state":"breach-10","capture":"breach-10"},
+ {"wait_ms":350,"state":"breach-11","capture":"breach-11"},
+ {"wait_ms":350,"state":"breach-12","capture":"breach-12"},
+ {"wait_ms":950,"state":"breach-13","capture":"breach-13"}
+]

@@ -704,6 +704,27 @@ static void drawVehicle(int s, int i,unsigned frame) {
     livingUnit(&sprite,race,k,s,i,frame,depth,!pose?0:pose<=10?1:2);
     unitMarks(s,i,p,cut[1]);
 }
+/* Both live slots start as the same body. Patch only the inactive one;
+   a mirrored pair shares a phase, never two writes to one submitted slot. */
+static int fortSlot(int id,unsigned frame) {
+    static unsigned char active[9],resident[9][2];
+    unsigned pose=((frame>>1)+id*7)&(FORT_POSES-1);
+    int slot=active[id];
+    if (resident[id][slot]==pose) return slot;
+    slot^=1;
+    if (resident[id][slot]!=pose) {
+        const FortClip *c=((const FortClip *)FORT_MOTION_DATA)+id;
+        unsigned words=c->w>>3,rows=c->h;
+        const Uint32 *src=(const Uint32 *)(FORT_MOTION_DATA+c->offset)+pose*words*rows;
+        volatile Uint32 *dst=(volatile Uint32 *)(SpriteVRAM+BASE_ART+id*FORT_BYTES+
+                                 32+slot*56*48/2+c->y*28+c->x/2);
+        for (unsigned j=0;j<rows;j++,dst+=7)
+            for (unsigned k=0;k<words;k++) dst[k]=*src++;
+        resident[id][slot]=pose;
+    }
+    active[id]=slot;
+    return slot;
+}
 static void structures(int s,unsigned frame) {
     int race = game.race[s];
     for (int t = 0; t < 3; t++) {
@@ -715,8 +736,8 @@ static void structures(int s,unsigned frame) {
         if (!intersects(pos,-28,-44,28,12))
             continue;
         int w = t == 2 ? 22 : 12, depth = depthAt(p), x = p.u - w / 2, y = p.v - w / 2;
-        int pose = dead ? 2 : d && d->flash ? 1 : (((frame + 11*t + 23*s) >> 5) & 1);
-        int addr = BASE_ART+(race*3+t)*FORT_BYTES;
+        int id=race*3+t,pose=dead?2:fortSlot(id,frame);
+        int addr=BASE_ART+id*FORT_BYTES;
         SPRITE sprite = {0};
         sprite.CTRL = s ? 0x10 : 0;
         sprite.PMOD = 0x88;
@@ -726,7 +747,6 @@ static void structures(int s,unsigned frame) {
         sprite.XA = pos.u - 160 - 28;
         sprite.YA = pos.v - 112 - 44;
         slSetSprite(&sprite, depth * 65536);
-        if (!dead) livingFort(race,t,s,pos,frame,depth,d?d->flash:0);
         if (d && !dead) {
             for (int n = 0; n < d->level; n++)
                 tile(x + 2 + 3 * n, y + w - 2, 2, 2, 1, accent[race], depth - 4);
@@ -769,10 +789,21 @@ static void terrainPocket(int loc) {
     }
 }
 
+/* Give shore props a permanent berth outside the fort column. Their world
+   coordinates must not pop when a defender is destroyed or the camera pans. */
+static Point shoreBerth(int u,int v,int radius) {
+    Point p={u,v};
+    if (game.mission!=-2 && ((v<0 && u>364) || (v>FIELD_WIDTH && u<216))) {
+        Point g=building(v<0,0);
+        int d=(u-v)-(g.u-g.v), room=28+radius+5;
+        if (d>-room && d<room) p.u+=v<0?-room-d:room-d;
+    }
+    return p;
+}
 static void basinProp(int u, int side, int loc) {
     int seed = u / 40;
     int v=side?(game.mission==-2?WIDTH:FIELD_WIDTH)+18+(seed&3)*3:-15-((seed*5)&15);
-    Point pos={u+18,v},p=project(pos.u,v,0);
+    Point pos=shoreBerth(u+18,v,20),p=project(pos.u,v,0);
     int frame = loc * 2 + ((seed / 3 + side) & 1);
     int addr = frame < 3 ? PROP_A + frame * PROP_BYTES : PROP_B + (frame - 3) * PROP_BYTES;
     int w = 30 + (seed % 3) * 5, h = w * 56 / 48;
@@ -792,7 +823,7 @@ static void basinProp(int u, int side, int loc) {
 
 /* Set pieces occupy a turnout off the navigable ground. */
 static void installation(int u,int loc,unsigned frame) {
-    Point pos={u,-12},p=project(u,pos.v,0);
+    Point pos=shoreBerth(u,-12,28),p=project(pos.u,pos.v,0);
     foundationShadow(p,36+loc);
     if (!intersects(p,-28,-56,27,7)) return;
     int addr=LANDMARK_BASE+loc*LANDMARK_BYTES;

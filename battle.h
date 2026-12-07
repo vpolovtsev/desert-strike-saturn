@@ -58,7 +58,7 @@ int fitsMove(int side, int fromC, int fromR, int toC, int toR);
 int isMelee(int race, int kind);
 void fieldOrder(int index, Point target);
 void fieldRelease(int index);
-void migrateFormation(void);
+void restoreFormation(int oldGrid);
 Point building(int side, int tier);
 Point relaySite(int locale);
 int occupied(int side, int c, int r);

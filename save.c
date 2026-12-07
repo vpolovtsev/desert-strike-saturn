@@ -113,6 +113,6 @@ int loadMatch(void) {
         }
     }
     game = record.body.match;
-    if (record.h.version!=checkpoint.version) migrateFormation();
+    restoreFormation(record.h.version!=checkpoint.version);
     return 1;
 }

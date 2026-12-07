@@ -9,5 +9,6 @@ void transitLanding(int race, int u, int v, unsigned tick);
 void transitReveal(int race, unsigned tick);
 void plotRoute(int race, int dock, int target, int travel, unsigned frame);
 void fleetShip(int race, unsigned frame);
+void openingPatrol(unsigned tick);
 void cinematic(int race, int scene, unsigned tick);
 #endif

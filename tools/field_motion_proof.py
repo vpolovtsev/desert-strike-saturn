@@ -140,7 +140,7 @@ def scene_candidates(game, camera, biome):
         assemblies.append(list(range(cursor, cursor + copies)))
         cursor += copies
     proof.require(cursor == count, f'biome {biome}: roster/count mismatch')
-    forts = [proof.project(u, 88, camera,33+biome) for u in (42, 23, 7)]
+    forts = proof.fort_positions(camera,33+biome)
     habitats, landmarks = [], []
     for obj, x, y in itinerary(33 + biome):
         x,y=proof.habitat_project(x,y,camera,33+biome)

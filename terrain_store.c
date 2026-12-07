@@ -17,6 +17,28 @@ typedef struct {
 #define TERRAIN_GFS ((TerrainGfsWork *)0x0023e000)
 typedef char TerrainWorkBounds[(sizeof(TerrainGfsWork) <= 0x2000) ? 1 : -1];
 typedef char TerrainDataBounds[(TERRAIN_BYTES > 0 && TERRAIN_BYTES <= TERRAIN_CAPACITY) ? 1 : -1];
+typedef char FortDirectorySize[(sizeof(FortClip)==8)?1:-1];
+typedef char FortClipFits[(FORT_MOTION_BYTES>=9*8 && FORT_MOTION_BYTES<=0x30000)?1:-1];
+
+static int loadFile(char *name,void *address,int size) {
+    GfsDirId info;
+    Sint32 fid=GFS_NameToId((Sint8 *)name);
+    return fid>=0 && GFS_GetDirInfo(fid,&info)==GFS_ERR_OK &&
+           !(GFS_DIR_ATR(&info)&GFS_ATR_DIR) && GFS_DIR_SIZE(&info)==size &&
+           GFS_Load(fid,0,address,size)==size;
+}
+
+static int fortDirectoryValid(void) {
+    const FortClip *p=(const FortClip *)FORT_MOTION_DATA;
+    unsigned end=9*sizeof(*p);
+    for (int i=0;i<9;i++,p++) {
+        if ((p->offset&3) || p->offset<end || p->offset>FORT_MOTION_BYTES ||
+            ((p->x|p->w)&7) || !p->w || !p->h || p->x+p->w>56 || p->y+p->h>48) return 0;
+        end=p->offset+FORT_POSES*p->w*p->h/2;
+        if (end>FORT_MOTION_BYTES) return 0;
+    }
+    return 1;
+}
 
 static int atlasDirectoryValid(const volatile Uint32 *directory) {
     Uint32 previous = 0;
@@ -45,8 +67,7 @@ const unsigned char *campaignAtlas(int race) {
 int terrainStoreInit(void) {
     static int result; /* 0: not attempted, -1: failed, 1: loaded */
     TerrainGfsWork *work = TERRAIN_GFS;
-    GfsDirId info;
-    Sint32 count, fid;
+    Sint32 count;
     const volatile Uint32 *directory;
     if (result) return result > 0;
     result = -1;
@@ -55,11 +76,9 @@ int terrainStoreInit(void) {
     GFS_DIRTBL_DIRNAME(&work->directory) = work->entries;
     count = GFS_Init(1, work->manager, &work->directory);
     if (count < 0 || count >= DIRECTORY_ENTRIES) return 0;
-    fid = GFS_NameToId((Sint8 *)"TERRAIN.BIN");
-    if (fid < 0 || GFS_GetDirInfo(fid, &info) != GFS_ERR_OK ||
-        (GFS_DIR_ATR(&info) & GFS_ATR_DIR) ||
-        GFS_DIR_SIZE(&info) != TERRAIN_BYTES) return 0;
-    if (GFS_Load(fid, 0, TERRAIN_DATA, TERRAIN_BYTES) != TERRAIN_BYTES) return 0;
+    if (!loadFile("TERRAIN.BIN",TERRAIN_DATA,TERRAIN_BYTES) ||
+        !loadFile("FORTS.BIN",(void *)FORT_MOTION_DATA,FORT_MOTION_BYTES) ||
+        !fortDirectoryValid()) return 0;
     directory = (const volatile Uint32 *)((const unsigned char *)TERRAIN_DATA +
                                          TERRAIN_ATLAS_OFFSET);
     if (!atlasDirectoryValid(directory)) return 0;
