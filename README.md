@@ -149,4 +149,7 @@ For the direct-control campaign tour, generate the scenario with `python tools/f
 `python tools/prism_proof.py TOUR --dense MIRROR --output build/qa/prism` checks the installed atlas, per-mission textured crossings, VDP2 backdrop registers and actual team and role silhouettes. To check every rival uniform, create render-only checkpoints with `qa_acting.py --mirror`, record `tools/scenarios/prism-uniforms.json` with `-VideoCapture` for each, and add `--mirrors MERIDIAN_RUN COURT_RUN CHOIR_RUN`. The proof compares the native movie with both the submitted paint and the chassis's ordinary palette; sheets contain actual game frames. The CPU counts use release SH-2 instructions, not estimates of console frame rate.
 
 ## Run a development goal
+
 Open `team.cmd`, type **`/goal`**, press Enter, and enter your objective. GPT-6.2 Astra directs the game, delegates to the project team and verifies playable milestones until the goal is met or it needs a specific human decision or hardware check. To start directly from a shell, use `team.cmd --goal "your objective"`.
+
+[DEVELOPMENT.md](DEVELOPMENT.md) covers model routing, isolated emulator captures, local image generation, candidate audio/packing, usage accounting and adapting the harness to another Saturn game. [AGENTS.md](AGENTS.md) is the short routine agent contract. Generated media stays under `build/candidates` until separately reviewed and approved.

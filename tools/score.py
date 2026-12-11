@@ -3,18 +3,14 @@ from pathlib import Path
 import subprocess
 import sys
 import wave
-import numpy as np
+
+import argparse
 
 repo = Path(__file__).resolve().parents[1]
 studio = repo.parents[1] / "Audio Tools"
-sys.path.insert(0, str(studio / "python"))
-import mido
 
 render = repo / "build" / "score"
-render.mkdir(parents=True, exist_ok=True)
-out = repo / "assets" / "music"
-out.mkdir(exist_ok=True)
-synth = next((studio / "FluidSynth").rglob("fluidsynth.exe"))
+default_out = repo / "build" / "candidates" / "audio"
 sf2 = studio / "GeneralUser.sf2"
 # name, tempo, bars, key, scale, lead, rhythm, pad, bass
 songs = [
@@ -25,7 +21,6 @@ songs = [
     ("06-standard-raised",128,4,55,"major",56,60,48,33),
     ("07-the-long-dark",76,3,50,"minor",42,0,49,43),
 ]
-# Phrases use scale degrees, onset and length in quarter-note beats.
 phrases = [
     [(0,0,.7),(1,4,.45),(1.5,6,.45),(2,7,1.2),(3.5,4,.45)],
     [(0,4,.4),(.55,5,.35),(1,7,.8),(2,6,.35),(2.55,4,.35),(3,2,.7)],
@@ -38,8 +33,17 @@ progressions = [[0,0,5,3,0,2,5,4],[0,3,0,4,5,3,4,0],[0,5,2,4,3,5,1,4],
                 [0,1,0,3,5,1,4,0],[0,3,4,0],[0,5,0]]
 scales={"major":[0,2,4,5,7,9,11],"minor":[0,2,3,5,7,8,10],"phrygian":[0,1,3,5,7,8,10]}
 
-def compose(index, song):
+def compose(index, song, out):
     name,bpm,bars,key,mode,*programs=song
+    destination = (out / (name + ".wav")).resolve()
+    approved = (repo / "assets").resolve()
+    if destination == approved or approved in destination.parents:
+        raise ValueError(f"refusing to overwrite approved audio: {destination}")
+    import numpy as np
+    sys.path.insert(0, str(studio / "python"))
+    import mido
+    render.mkdir(parents=True, exist_ok=True)
+    synth = next((studio / "FluidSynth").rglob("fluidsynth.exe"))
     midi=mido.MidiFile(ticks_per_beat=480)
     track=mido.MidiTrack(); midi.tracks.append(track)
     track.append(mido.MetaMessage("set_tempo",tempo=mido.bpm2tempo(bpm)))
@@ -114,8 +118,23 @@ def compose(index, song):
     audio[:160]*=np.linspace(0,1,160)[:,None]
     fade=11025 if index>=4 else 160
     audio[-fade:]*=np.linspace(1,0,fade)[:,None]
-    with wave.open(str(out/(name+".wav")),"wb") as f:
+    with wave.open(str(destination),"wb") as f:
         f.setparams((2,2,44100,0,"NONE","not compressed"))
         f.writeframes((audio*32767).astype("<i2").tobytes())
     print(name,round(length/44100,1),"seconds")
-for i,song in enumerate(songs): compose(i,song)
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--output-dir", type=Path, default=default_out)
+    parser.add_argument("--track", choices=[song[0] for song in songs])
+    args = parser.parse_args()
+    args.output_dir = args.output_dir.resolve()
+    assets = (repo / "assets").resolve()
+    if args.output_dir == assets or assets in args.output_dir.parents:
+        parser.error(f"refusing to write under approved assets: {args.output_dir}")
+    args.output_dir.mkdir(parents=True, exist_ok=True)
+    for i, song in enumerate(songs):
+        if args.track is None or song[0] == args.track:
+            compose(i, song, args.output_dir)
+
+if __name__ == "__main__":
+    main()
